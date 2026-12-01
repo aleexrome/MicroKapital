@@ -194,10 +194,14 @@ export function ScheduleDateEditor({ loanId, schedule, canCapture, canEditDates,
     }
   }
 
-  async function applyPayment(s: ScheduleItem) {
+  async function applyPayment(s: ScheduleItem, metodoPago: 'CASH' | 'TRANSFER') {
     setApplying(true)
     try {
-      const res = await fetch(`/api/loans/${loanId}/schedule/${s.id}/apply`, { method: 'POST' })
+      const res = await fetch(`/api/loans/${loanId}/schedule/${s.id}/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ metodoPago }),
+      })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error ?? 'Error')
       toast({ title: data.message ?? `Pago ${s.numeroPago} aplicado` })
@@ -344,20 +348,32 @@ export function ScheduleDateEditor({ loanId, schedule, canCapture, canEditDates,
               </a>
             )}
 
-            {/* Aplicar Pago — solo Director, para filas PENDING / OVERDUE / PARTIAL */}
+            {/* Aplicar Pago — solo Director, para filas PENDING / OVERDUE / PARTIAL.
+                Pregunta método (efectivo / transferencia) antes de aplicar. */}
             {canApplyRow && (
               <div className={canCapture ? 'shrink-0' : 'ml-auto shrink-0'}>
                 {confirmApplyId === s.id ? (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-emerald-400">¿Aplicar?</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs text-emerald-400">¿Método?</span>
                     <Button
                       size="sm"
                       variant="success"
                       className="h-6 px-2 text-xs"
                       disabled={applying}
-                      onClick={() => applyPayment(s)}
+                      onClick={() => applyPayment(s, 'CASH')}
+                      title="Aplicar en efectivo"
                     >
-                      {applying ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Sí'}
+                      {applying ? <Loader2 className="h-3 w-3 animate-spin" /> : '💵 Efectivo'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="default"
+                      className="h-6 px-2 text-xs"
+                      disabled={applying}
+                      onClick={() => applyPayment(s, 'TRANSFER')}
+                      title="Aplicar como transferencia"
+                    >
+                      {applying ? <Loader2 className="h-3 w-3 animate-spin" /> : '🏦 Transfer'}
                     </Button>
                     <Button
                       size="sm"
@@ -366,7 +382,7 @@ export function ScheduleDateEditor({ loanId, schedule, canCapture, canEditDates,
                       disabled={applying}
                       onClick={() => setConfirmApplyId(null)}
                     >
-                      No
+                      Cancelar
                     </Button>
                   </div>
                 ) : (

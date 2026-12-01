@@ -171,13 +171,13 @@ export function GrupoCalendar({
     })
   }
 
-  async function applyGroup(numeroPago: number) {
+  async function applyGroup(numeroPago: number, metodoPago: 'CASH' | 'TRANSFER') {
     setLoadingApply(true)
     try {
       const res = await fetch(`/api/loan-groups/${groupId}/schedule/apply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ numeroPago }),
+        body: JSON.stringify({ numeroPago, metodoPago }),
       })
       // Capturamos el body como texto primero por si la respuesta no es
       // JSON válido (p.ej. error 500 con HTML de Next.js). Así el toast
@@ -322,20 +322,31 @@ export function GrupoCalendar({
                     )}
                   </span>
 
-                  {/* Aplicar todos */}
+                  {/* Aplicar todos — Dirección elige método (efectivo/transfer) */}
                   {canApplyRow && (
                     <div className="ml-auto shrink-0">
                       {confirmApply === row.numeroPago ? (
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs text-emerald-400">¿Aplicar a todos?</span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs text-emerald-400">¿Método?</span>
                           <Button
                             size="sm"
                             variant="success"
                             className="h-6 px-2 text-xs"
                             disabled={loadingApply}
-                            onClick={() => applyGroup(row.numeroPago)}
+                            onClick={() => applyGroup(row.numeroPago, 'CASH')}
+                            title="Aplicar a todos en efectivo"
                           >
-                            {loadingApply ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Sí'}
+                            {loadingApply ? <Loader2 className="h-3 w-3 animate-spin" /> : '💵 Efectivo'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="default"
+                            className="h-6 px-2 text-xs"
+                            disabled={loadingApply}
+                            onClick={() => applyGroup(row.numeroPago, 'TRANSFER')}
+                            title="Aplicar a todos como transferencia"
+                          >
+                            {loadingApply ? <Loader2 className="h-3 w-3 animate-spin" /> : '🏦 Transfer'}
                           </Button>
                           <Button
                             size="sm"
@@ -343,7 +354,7 @@ export function GrupoCalendar({
                             className="h-6 px-2 text-xs"
                             disabled={loadingApply}
                             onClick={() => setConfirmApply(null)}
-                          >No</Button>
+                          >Cancelar</Button>
                         </div>
                       ) : (
                         <button

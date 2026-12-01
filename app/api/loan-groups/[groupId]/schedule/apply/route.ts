@@ -72,7 +72,12 @@ export async function POST(
 
   await prisma.$transaction(async (tx) => {
     for (const schedule of schedules) {
-      const monto = Number(schedule.montoEsperado)
+      // Solo el faltante — si la cuota ya traía abono parcial, aplicar el
+      // montoEsperado completo duplica en caja/banca la parte ya capturada
+      // por el cobrador.
+      const montoEsperadoNum = Number(schedule.montoEsperado)
+      const montoPagadoPrev  = Number(schedule.montoPagado ?? 0)
+      const monto = Math.max(0, montoEsperadoNum - montoPagadoPrev)
 
       // /apply lo usa DG/DC/SA o un usuario con permisoAplicarPagos
       // (Cristina). Todos son autoridad para validar transferencias —

@@ -89,7 +89,15 @@ export async function POST(
   // representa fecha calendario y se cruza con rangos semanales en CDMX.
   const now = new Date()
   const pagadoAtMx = todayMx()
-  const monto = Number(schedule.montoEsperado)
+  // El Payment creado al aplicar debe cubrir SOLO el faltante — si la cuota
+  // ya traía un abono parcial (p.ej. coord capturó $7,000 y Dirección cierra
+  // los $11,333.33 restantes de una cuota de $18,333.33), registrar el
+  // montoEsperado completo genera un sobre-cobro que duplica en caja/banca
+  // la parte ya capturada. Antes se usaba `monto = montoEsperado` fijo y por
+  // eso banca mostraba el pago inflado.
+  const montoEsperadoNum = Number(schedule.montoEsperado)
+  const montoPagadoPrev  = Number(schedule.montoPagado ?? 0)
+  const monto = Math.max(0, montoEsperadoNum - montoPagadoPrev)
   // El movimiento de caja se registra contra el cobrador titular del crédito
   // (no contra el director que aplica), así la caja diaria del cobrador
   // refleja todo lo cobrado en su ruta — efectivo, tarjeta y transferencias.

@@ -303,12 +303,15 @@ export interface MoraSnapshot {
   clientes: Array<{
     clientId: string
     nombre: string
+    telefono: string | null
     cobradorId: string
     cobradorNombre: string
     branchId: string
     branchNombre: string
     tipo: LoanType
     nombreGrupo: string | null
+    avalNombre: string | null
+    avalTelefono: string | null
     pagosVencidos: number
     monto: number
     diasMax: number
@@ -345,7 +348,15 @@ export async function getMoraSnapshot(
           cobradorId: true,
           clientId: true,
           tipo: true,
-          client: { select: { nombreCompleto: true } },
+          // Aval: nombre libre (legacy) o compuesto a partir de los
+          // subcampos estructurados. Teléfono del aval también se
+          // imprime para que la cobradora tenga a quién llamar.
+          avalNombre: true,
+          avalNombres: true,
+          avalApellidoPaterno: true,
+          avalApellidoMaterno: true,
+          avalTelefono: true,
+          client: { select: { nombreCompleto: true, telefono: true } },
           loanGroup: { select: { nombre: true } },
         },
       },
@@ -373,10 +384,13 @@ export async function getMoraSnapshot(
   const clienteAcc = new Map<string, {
     clientId: string
     nombre: string
+    telefono: string | null
     cobradorId: string
     branchId: string
     tipo: LoanType
     nombreGrupo: string | null
+    avalNombre: string | null
+    avalTelefono: string | null
     pagosVencidos: number
     monto: number
     diasMax: number
@@ -409,13 +423,23 @@ export async function getMoraSnapshot(
       cli.monto += pendiente
       if (diasAtraso > cli.diasMax) cli.diasMax = diasAtraso
     } else {
+      // Aval: preferir avalNombre (string libre legacy); si no, armar
+      // de los subcampos estructurados. Si ninguno existe, null.
+      const avalArmado = [s.loan.avalNombres, s.loan.avalApellidoPaterno, s.loan.avalApellidoMaterno]
+        .filter((x): x is string => !!x && x.trim().length > 0)
+        .join(' ')
+        .trim()
+      const avalNombre = s.loan.avalNombre?.trim() || avalArmado || null
       clienteAcc.set(s.loan.clientId, {
         clientId: s.loan.clientId,
         nombre: s.loan.client.nombreCompleto,
+        telefono: s.loan.client.telefono ?? null,
         cobradorId: s.loan.cobradorId,
         branchId: s.loan.branchId,
         tipo: s.loan.tipo,
         nombreGrupo: s.loan.loanGroup?.nombre ?? null,
+        avalNombre,
+        avalTelefono: s.loan.avalTelefono ?? null,
         pagosVencidos: 1,
         monto: pendiente,
         diasMax: diasAtraso,

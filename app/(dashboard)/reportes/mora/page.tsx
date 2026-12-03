@@ -36,9 +36,12 @@ const TIPO_LABEL: Record<string, string> = {
 type ClienteMoraRow = {
   clientId: string
   nombre: string
+  telefono: string | null
   tipo: string
   branchNombre: string
   cobradorNombre: string
+  avalNombre: string | null
+  avalTelefono: string | null
   pagosVencidos: number
   diasMax: number
   monto: number
@@ -48,9 +51,12 @@ function renderClienteRow(c: ClienteMoraRow) {
   return (
     <tr key={c.clientId} className="hover:bg-secondary/30">
       <td className="px-4 py-2 font-medium truncate">{c.nombre}</td>
+      <td className="px-4 py-2 text-muted-foreground tabular-nums whitespace-nowrap">{c.telefono ?? '—'}</td>
       <td className="px-4 py-2 text-muted-foreground truncate">{TIPO_LABEL[c.tipo] ?? c.tipo}</td>
       <td className="px-4 py-2 text-muted-foreground truncate">{c.branchNombre}</td>
       <td className="px-4 py-2 text-muted-foreground truncate">{c.cobradorNombre}</td>
+      <td className="px-4 py-2 text-muted-foreground truncate">{c.avalNombre ?? '—'}</td>
+      <td className="px-4 py-2 text-muted-foreground tabular-nums whitespace-nowrap">{c.avalTelefono ?? '—'}</td>
       <td className="px-4 py-2 text-right tabular-nums">{c.pagosVencidos}</td>
       <td className={`px-4 py-2 text-right tabular-nums ${
         c.diasMax > 15 ? 'text-rose-500 font-semibold'
@@ -163,7 +169,9 @@ export default async function MoraReportePage({
         })
         for (const c of filas) {
           rows.push([
-            c.nombre, TIPO_LABEL[c.tipo] ?? c.tipo, c.branchNombre, c.cobradorNombre,
+            c.nombre, c.telefono ?? '—',
+            TIPO_LABEL[c.tipo] ?? c.tipo, c.branchNombre, c.cobradorNombre,
+            c.avalNombre ?? '—', c.avalTelefono ?? '—',
             c.pagosVencidos, c.diasMax, formatMoney(c.monto),
           ])
         }
@@ -175,7 +183,9 @@ export default async function MoraReportePage({
         })
         for (const c of otros) {
           rows.push([
-            c.nombre, TIPO_LABEL[c.tipo] ?? c.tipo, c.branchNombre, c.cobradorNombre,
+            c.nombre, c.telefono ?? '—',
+            TIPO_LABEL[c.tipo] ?? c.tipo, c.branchNombre, c.cobradorNombre,
+            c.avalNombre ?? '—', c.avalTelefono ?? '—',
             c.pagosVencidos, c.diasMax, formatMoney(c.monto),
           ])
         }
@@ -184,10 +194,18 @@ export default async function MoraReportePage({
       return {
         tipo: 'tabla' as const,
         titulo: 'Clientes en mora',
-        headers: ['Cliente', 'Producto', 'Sucursal', 'Cobrador', 'Pagos', 'Días máx', 'Mora'],
-        rightAlign: [4, 5, 6],
+        headers: [
+          'Cliente', 'Teléfono',
+          'Producto', 'Sucursal', 'Cobrador',
+          'Aval', 'Tel. aval',
+          'Pagos', 'Días máx', 'Mora',
+        ],
+        rightAlign: [7, 8, 9],
         rows,
-        footer: ['Total', '', '', '', snapshot.numSchedules, '', formatMoney(snapshot.total)],
+        footer: [
+          'Total', '', '', '', '', '', '',
+          snapshot.numSchedules, '', formatMoney(snapshot.total),
+        ],
       }
     })(),
   ]
@@ -389,9 +407,12 @@ export default async function MoraReportePage({
                 <thead className="bg-secondary/40 text-muted-foreground text-xs uppercase tracking-wide sticky top-0">
                   <tr>
                     <th className="text-left px-4 py-2.5">Cliente</th>
+                    <th className="text-left px-4 py-2.5">Teléfono</th>
                     <th className="text-left px-4 py-2.5">Producto</th>
                     <th className="text-left px-4 py-2.5">Sucursal</th>
                     <th className="text-left px-4 py-2.5">Cobrador</th>
+                    <th className="text-left px-4 py-2.5">Aval</th>
+                    <th className="text-left px-4 py-2.5">Tel. aval</th>
                     <th className="text-right px-4 py-2.5">Pagos</th>
                     <th className="text-right px-4 py-2.5">Días máx</th>
                     <th className="text-right px-4 py-2.5">Mora</th>
@@ -420,7 +441,7 @@ export default async function MoraReportePage({
                       const total = g.reduce((s, c) => s + c.monto, 0)
                       filas.push(
                         <tr key={`gh-${nombre}`} className="bg-primary-900/20 text-primary-100">
-                          <td colSpan={7} className="px-4 py-2 text-xs font-semibold uppercase tracking-wide">
+                          <td colSpan={10} className="px-4 py-2 text-xs font-semibold uppercase tracking-wide">
                             Grupo: {nombre} · {g.length} integrante{g.length === 1 ? '' : 's'} · Total {formatMoney(total)}
                           </td>
                         </tr>,
@@ -431,7 +452,7 @@ export default async function MoraReportePage({
                       const total = otros.reduce((s, c) => s + c.monto, 0)
                       filas.push(
                         <tr key="gh-otros" className="bg-primary-900/20 text-primary-100">
-                          <td colSpan={7} className="px-4 py-2 text-xs font-semibold uppercase tracking-wide">
+                          <td colSpan={10} className="px-4 py-2 text-xs font-semibold uppercase tracking-wide">
                             Individuales y Ágiles · {otros.length} · Total {formatMoney(total)}
                           </td>
                         </tr>,
@@ -443,7 +464,7 @@ export default async function MoraReportePage({
                 </tbody>
                 <tfoot className="bg-secondary/30 text-sm font-semibold">
                   <tr>
-                    <td className="px-4 py-2.5" colSpan={4}>Total</td>
+                    <td className="px-4 py-2.5" colSpan={7}>Total</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{snapshot.numSchedules}</td>
                     <td className="px-4 py-2.5"></td>
                     <td className="px-4 py-2.5 text-right money tabular-nums text-rose-400">

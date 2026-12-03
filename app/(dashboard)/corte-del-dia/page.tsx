@@ -16,6 +16,7 @@ import {
   desgloseExtraDelDia,
   cortePendienteDe,
   netoBancaConcentradoraSemana,
+  cortesSemanaDetalleParaUser,
 } from '@/lib/cortes'
 import { CorteDelDiaView } from '@/components/cortes/CorteDelDiaView'
 import { PendientesCortesSection } from '@/components/cortes/PendientesCortesSection'
@@ -357,6 +358,18 @@ export default async function CorteDelDiaPage() {
       total: v.efectivo + v.tarjeta + v.transferencia + v.recibidoDeOtros,
     }))
 
+  // ── Cortes del día — semana actual (sáb→vie), mismo cálculo que /banca ─
+  // Fuente Payments filtrados por sucursal del COBRADOR. Incluye los 7
+  // días (sáb/dom también) y el total cuadra exacto con el banner "Cortes
+  // (físico)" de /banca. Reemplaza el resumen día-por-día viejo que solo
+  // leía CashRegister propio y no cuadraba cuando había más coords.
+  const cortesSemanaDetalle = await cortesSemanaDetalleParaUser(
+    prisma,
+    { id: userId, rol, branchId, zonaBranchIds: session.user.zonaBranchIds as string[] | null | undefined },
+    companyId!,
+    fecha,
+  )
+
   // ── Cobranza en tiempo real (DG/DC/SA + MC) ──────────────────────────
   // Snapshot del CashRegister del día agrupado por cobrador y sucursal.
   // Se actualiza con cada pago (upsert increment en el flujo de /api/payments
@@ -427,6 +440,7 @@ export default async function CorteDelDiaPage() {
         cobranzaEnVivo={cobranzaEnVivoRows}
         cobranzaSemanalPropia={cobranzaSemanalPropia}
         netoBanca={netoBanca ? JSON.parse(JSON.stringify(netoBanca)) : null}
+        cortesSemanaDetalle={JSON.parse(JSON.stringify(cortesSemanaDetalle))}
       />
       {puedeVerPendientesEmpresa && (
         <div className="px-6 pb-6">

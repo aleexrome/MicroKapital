@@ -1514,6 +1514,17 @@ export interface CortesSemanaDetalle {
       tarjeta:       number
       transferencia: number
       total:         number  // efectivo + tarjeta + transferencia
+      // Cobros individuales que forman esta fila (cliente / hora / monto
+      // / método). Para auditar "qué cobró este cobrador ese día" sin
+      // tener que ir a /banca.
+      pagos: Array<{
+        id:            string
+        clienteNombre: string
+        monto:         number
+        metodoPago:    'CASH' | 'CARD' | 'TRANSFER'
+        fechaHora:     string   // ISO UTC
+        statusTransferencia: 'PENDIENTE' | 'VERIFICADO' | 'RECHAZADO' | null
+      }>
     }>
     subtotal: {
       efectivo:      number
@@ -1614,12 +1625,16 @@ export async function cortesSemanaDetalleParaUser(
       ...(soloMisCobros ? { cobradorId: user.id } : branchFilter),
     },
     select: {
+      id:         true,
       monto:      true,
       metodoPago: true,
       fechaHora:  true,
+      statusTransferencia: true,
       cobrador: { select: { id: true, nombre: true, branchId: true } },
+      client:   { select: { nombreCompleto: true } },
       loan:     { select: { branchId: true } },
     },
+    orderBy: { fechaHora: 'asc' },
   })
 
   // Armar las 7 fechas de la semana MK en YMD CDMX
@@ -1632,16 +1647,26 @@ export async function cortesSemanaDetalleParaUser(
     diasYmd.push(ymd)
   }
 
-  // Agregar por (dia, branch, cobrador)
-  type Key = string
-  const acc = new Map<Key, {
+  // Agregar por (dia, branch, cobrador) — guardamos también los Payments
+  // individuales de ese cubo para que el UI los pueda expandir.
+  type PagoDetalle = {
+    id:            string
+    clienteNombre: string
+    monto:         number
+    metodoPago:    'CASH' | 'CARD' | 'TRANSFER'
+    fechaHora:     string
+    statusTransferencia: 'PENDIENTE' | 'VERIFICADO' | 'RECHAZADO' | null
+  }
+  type Bucket = {
     dia: string
     branchNombre: string
     cobradorNombre: string
     efectivo: number
     tarjeta: number
     transferencia: number
-  }>()
+    pagos: PagoDetalle[]
+  }
+  const acc = new Map<string, Bucket>()
   for (const p of pagos) {
     const dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(p.fechaHora)
     const branchId = p.cobrador.branchId ?? p.loan.branchId
@@ -1652,11 +1677,20 @@ export async function cortesSemanaDetalleParaUser(
       branchNombre,
       cobradorNombre: p.cobrador.nombre,
       efectivo: 0, tarjeta: 0, transferencia: 0,
+      pagos: [],
     }
     const m = Number(p.monto)
     if (p.metodoPago === 'CASH')     r.efectivo      += m
     else if (p.metodoPago === 'CARD') r.tarjeta       += m
     else                              r.transferencia += m
+    r.pagos.push({
+      id:            p.id,
+      clienteNombre: p.client?.nombreCompleto ?? '—',
+      monto:         m,
+      metodoPago:    p.metodoPago as 'CASH' | 'CARD' | 'TRANSFER',
+      fechaHora:     p.fechaHora.toISOString(),
+      statusTransferencia: (p.statusTransferencia ?? null) as 'PENDIENTE' | 'VERIFICADO' | 'RECHAZADO' | null,
+    })
     acc.set(key, r)
   }
 
@@ -1670,6 +1704,7 @@ export async function cortesSemanaDetalleParaUser(
         tarjeta:       r.tarjeta,
         transferencia: r.transferencia,
         total:         r.efectivo + r.tarjeta + r.transferencia,
+        pagos:         r.pagos,
       }))
       .sort((a, b) =>
         a.branchNombre.localeCompare(b.branchNombre, 'es') ||

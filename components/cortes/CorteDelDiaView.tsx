@@ -151,6 +151,14 @@ interface Props {
         tarjeta:        number
         transferencia:  number
         total:          number
+        pagos: Array<{
+          id:            string
+          clienteNombre: string
+          monto:         number
+          metodoPago:    'CASH' | 'CARD' | 'TRANSFER'
+          fechaHora:     string
+          statusTransferencia: 'PENDIENTE' | 'VERIFICADO' | 'RECHAZADO' | null
+        }>
       }>
       subtotal: { efectivo: number; tarjeta: number; transferencia: number; total: number; fisico: number }
     }>

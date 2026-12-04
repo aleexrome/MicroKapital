@@ -18,6 +18,7 @@ import { ParcialPrintButton } from './ParcialPrintButton'
 import { ConsolidadoPrintButton } from './ConsolidadoPrintButton'
 import { HistoricoCortes } from './HistoricoCortes'
 import { CancelarCorteButton } from './CancelarCorteButton'
+import { CortesSemanaDetalleSection } from './CortesSemanaDetalleSection'
 
 type Receptor = { id: string; nombre: string; rol: string }
 type Corte = {
@@ -134,6 +135,27 @@ interface Props {
     totalRetiro:        number
     neto:               number
   } | null
+  // Detalle día-por-día (sáb→vie) de la semana actual, misma fuente
+  // que /banca (Payment filtrado por sucursal del cobrador). Incluye
+  // los 7 días y cuadra con el banner "Cortes (físico)" de banca.
+  cortesSemanaDetalle: {
+    desde: string
+    hasta: string
+    sucursales: string[]
+    dias: Array<{
+      fecha: string
+      rows: Array<{
+        branchNombre:   string
+        cobradorNombre: string
+        efectivo:       number
+        tarjeta:        number
+        transferencia:  number
+        total:          number
+      }>
+      subtotal: { efectivo: number; tarjeta: number; transferencia: number; total: number; fisico: number }
+    }>
+    totalSemana: { efectivo: number; tarjeta: number; transferencia: number; total: number; fisico: number }
+  }
 }
 
 function money(n: string | number) {
@@ -163,7 +185,7 @@ export function CorteDelDiaView(props: Props) {
     parcialesParaConsolidar, consolidadosPendientesConfirmar,
     receptoresValidos, snapIncremental, cortesTimeline, cortesHistoricos,
     esViernes, efectivoPropioSemana, desgloseDelDia, semanalSinCerrar, cobranzaEnVivo, cobranzaSemanalPropia,
-    netoBanca,
+    netoBanca, cortesSemanaDetalle,
   } = props
   const detalleMap = new Map(parcialesDetalle.map((d) => [d.corteId, d]))
   const [parcialExpandido, setParcialExpandido] = useState<string | null>(null)
@@ -701,7 +723,22 @@ export function CorteDelDiaView(props: Props) {
         </section>
       )}
 
+      {/* ─── Cortes del día — semana actual (misma fuente que Banca) ───── */}
+      {/*  Reemplaza al resumen de la cobranza semanal que solo leía        */}
+      {/*  CashRegister propio del user y no cuadraba cuando había varios   */}
+      {/*  coords en la sucursal. Ahora: 7 días (incluye sáb/dom), por      */}
+      {/*  cobrador, con efectivo/tarjeta/transferencia — cuadra exacto     */}
+      {/*  con el banner de Banca.                                          */}
+      <CortesSemanaDetalleSection
+        dias={cortesSemanaDetalle.dias}
+        totalSemana={cortesSemanaDetalle.totalSemana}
+        sucursales={cortesSemanaDetalle.sucursales}
+        desde={cortesSemanaDetalle.desde}
+        hasta={cortesSemanaDetalle.hasta}
+      />
+
       {/* ─── Mi cobranza semanal (coord/gerente/concentradora) ─────────── */}
+      {/*  Se mantiene como vista rápida del CashRegister propio del user.  */}
       {hacesCorte && cobranzaSemanalPropia && cobranzaSemanalPropia.length > 0 && (
         <MiCobranzaSemanalSection
           rows={cobranzaSemanalPropia}

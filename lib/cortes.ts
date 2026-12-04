@@ -1408,13 +1408,29 @@ export async function netoBancaConcentradoraSemana(
     }
   }
 
+  // Los pagos se contabilizan por la sucursal del COBRADOR (no la del
+  // loan), igual que hace /banca. El dinero físico entró a la caja del
+  // cobrador — si el loan está en otra sucursal (cliente migrado, grupo
+  // compartido) el neto debe quedarse con quien recibió el efectivo.
+  // Fallback a loan.branchId para cobradores sin branch (usuarios
+  // heredados) — mismo criterio que banca.
+  const branchFilterPagos = {
+    OR: [
+      { cobrador: { branchId: { in: branchIds } } },
+      { AND: [
+        { cobrador: { branchId: null } },
+        { loan: { branchId: { in: branchIds } } },
+      ] },
+    ],
+  }
   const [pagosCashCard, pagosTransfer, desembolsos, adicionales, retiros] = await Promise.all([
     prisma.payment.aggregate({
       where: {
         canceledAt: null,
         fechaHora: { gte: desde, lte: hasta },
         metodoPago: { in: ['CASH', 'CARD'] },
-        loan: { branchId: { in: branchIds }, AND: [loanNotDeletedWhere] },
+        loan: { AND: [loanNotDeletedWhere] },
+        ...branchFilterPagos,
       },
       _sum: { monto: true },
     }),
@@ -1423,7 +1439,8 @@ export async function netoBancaConcentradoraSemana(
         canceledAt: null,
         fechaHora: { gte: desde, lte: hasta },
         metodoPago: 'TRANSFER',
-        loan: { branchId: { in: branchIds }, AND: [loanNotDeletedWhere] },
+        loan: { AND: [loanNotDeletedWhere] },
+        ...branchFilterPagos,
       },
       _sum: { monto: true },
     }),
@@ -1460,5 +1477,223 @@ export async function netoBancaConcentradoraSemana(
     totalCortes, totalTransferencia,
     totalDesembolsos, totalAdicional, totalRetiro,
     neto,
+  }
+}
+
+// ────────────────────────────────────────────────────────────────────────
+// Detalle semanal de cortes — mismo cálculo que /banca "Cortes del día"
+// ────────────────────────────────────────────────────────────────────────
+
+/**
+ * Devuelve el detalle día-por-día (sáb→vie) de la semana MK en curso,
+ * agrupado por (día, sucursal, cobrador), usando como fuente Payment
+ * filtrado por sucursal del COBRADOR — exactamente lo mismo que muestra
+ * /banca en su tabla "Cortes del día". Totales por día y total semanal
+ * cuadran con banca.
+ *
+ * Incluye LOS 7 DÍAS aunque no haya cobros ese día — así se ven filas
+ * de sábado/domingo aunque estén vacías.
+ *
+ * Scope según rol del user:
+ *   - DG / DC / SA / MC → todas las sucursales de la empresa
+ *   - GERENTE_ZONAL / GERENTE → zonaBranchIds (o branchId)
+ *   - CONCENTRADORA (branchIds donde Branch.concentradorUserId = user)
+ *     → esas sucursales
+ *   - COORDINADOR / COBRADOR regular → solo sus propios cobros, en su
+ *     sucursal (muestra una fila sola, pero se incluye en el total)
+ */
+export interface CortesSemanaDetalle {
+  desde: Date            // sábado 00:00 CDMX
+  hasta: Date            // viernes 23:59:59 CDMX
+  dias: Array<{
+    fecha: string        // YYYY-MM-DD (día CDMX)
+    rows: Array<{
+      branchNombre:  string
+      cobradorNombre: string
+      efectivo:      number
+      tarjeta:       number
+      transferencia: number
+      total:         number  // efectivo + tarjeta + transferencia
+    }>
+    subtotal: {
+      efectivo:      number
+      tarjeta:       number
+      transferencia: number
+      total:         number
+      fisico:        number  // efectivo + tarjeta (lo que entrega la sucursal)
+    }
+  }>
+  totalSemana: {
+    efectivo:      number
+    tarjeta:       number
+    transferencia: number
+    total:         number
+    fisico:        number
+  }
+  sucursales: string[]   // nombres de las sucursales en el scope
+}
+
+export async function cortesSemanaDetalleParaUser(
+  prisma: PrismaClient,
+  user: {
+    id: string
+    rol: string
+    branchId: string | null
+    zonaBranchIds?: string[] | null
+  },
+  companyId: string,
+  fecha: Date,
+): Promise<CortesSemanaDetalle> {
+  const desde = inicioSemanaMk(fecha)
+  const hasta = new Date(desde.getTime() + 7 * 24 * 60 * 60 * 1000 - 1)
+
+  // Resolver scope de sucursales + si limitamos a cobros del propio user
+  let branchIds: string[] = []
+  let soloMisCobros = false
+  const rol = user.rol
+  const esDirector = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'SUPER_ADMIN' || rol === 'MESA_CONTROL'
+
+  if (esDirector) {
+    const bs = await prisma.branch.findMany({
+      where: { companyId, activa: true },
+      select: { id: true },
+    })
+    branchIds = bs.map((b) => b.id)
+  } else if (rol === 'GERENTE_ZONAL' || rol === 'GERENTE') {
+    const zonaIds = user.zonaBranchIds?.length
+      ? user.zonaBranchIds
+      : user.branchId ? [user.branchId] : []
+    branchIds = zonaIds
+  } else {
+    // COORD / COBRADOR: su sucursal + se filtra a sus propios cobros
+    branchIds = user.branchId ? [user.branchId] : []
+    soloMisCobros = true
+  }
+
+  // Si además es concentradora (Branch.concentradorUserId = user),
+  // sumar esas sucursales aunque su rol/zona no las incluyera.
+  const concOf = await prisma.branch.findMany({
+    where:  { companyId, activa: true, concentradorUserId: user.id },
+    select: { id: true },
+  })
+  if (concOf.length > 0) {
+    branchIds = Array.from(new Set([...branchIds, ...concOf.map((b) => b.id)]))
+    // Una concentradora ve a todos sus coords, no solo sus cobros
+    soloMisCobros = false
+  }
+
+  if (branchIds.length === 0) {
+    return {
+      desde, hasta, dias: [], sucursales: [],
+      totalSemana: { efectivo: 0, tarjeta: 0, transferencia: 0, total: 0, fisico: 0 },
+    }
+  }
+
+  const sucursalesInfo = await prisma.branch.findMany({
+    where:  { id: { in: branchIds } },
+    select: { id: true, nombre: true },
+  })
+  const branchMap = new Map(sucursalesInfo.map((b) => [b.id, b.nombre]))
+
+  // Mismo filtro que banca: pagos por sucursal del cobrador (fallback
+  // loan.branchId para cobradores sin branch).
+  const branchFilter = {
+    OR: [
+      { cobrador: { branchId: { in: branchIds } } },
+      { AND: [
+        { cobrador: { branchId: null } },
+        { loan: { branchId: { in: branchIds } } },
+      ] },
+    ],
+  }
+  const pagos = await prisma.payment.findMany({
+    where: {
+      canceledAt: null,
+      fechaHora: { gte: desde, lte: hasta },
+      loan: { companyId, AND: [loanNotDeletedWhere] },
+      ...(soloMisCobros ? { cobradorId: user.id } : branchFilter),
+    },
+    select: {
+      monto:      true,
+      metodoPago: true,
+      fechaHora:  true,
+      cobrador: { select: { id: true, nombre: true, branchId: true } },
+      loan:     { select: { branchId: true } },
+    },
+  })
+
+  // Armar las 7 fechas de la semana MK en YMD CDMX
+  const diasYmd: string[] = []
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(desde.getTime() + i * 24 * 60 * 60 * 1000)
+    // 00:00 UTC de cada +24h del desde (que ya está en 06:00 UTC = 00:00 CDMX)
+    // Mejor usar toMxYMD para no equivocarnos con DST (no hay DST pero por si acaso)
+    const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(d)
+    diasYmd.push(ymd)
+  }
+
+  // Agregar por (dia, branch, cobrador)
+  type Key = string
+  const acc = new Map<Key, {
+    dia: string
+    branchNombre: string
+    cobradorNombre: string
+    efectivo: number
+    tarjeta: number
+    transferencia: number
+  }>()
+  for (const p of pagos) {
+    const dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(p.fechaHora)
+    const branchId = p.cobrador.branchId ?? p.loan.branchId
+    const branchNombre = branchMap.get(branchId) ?? '—'
+    const key = `${dia}|${p.cobrador.id}`
+    const r = acc.get(key) ?? {
+      dia,
+      branchNombre,
+      cobradorNombre: p.cobrador.nombre,
+      efectivo: 0, tarjeta: 0, transferencia: 0,
+    }
+    const m = Number(p.monto)
+    if (p.metodoPago === 'CASH')     r.efectivo      += m
+    else if (p.metodoPago === 'CARD') r.tarjeta       += m
+    else                              r.transferencia += m
+    acc.set(key, r)
+  }
+
+  const dias = diasYmd.map((fecha) => {
+    const rows = Array.from(acc.values())
+      .filter((r) => r.dia === fecha)
+      .map((r) => ({
+        branchNombre:  r.branchNombre,
+        cobradorNombre: r.cobradorNombre,
+        efectivo:      r.efectivo,
+        tarjeta:       r.tarjeta,
+        transferencia: r.transferencia,
+        total:         r.efectivo + r.tarjeta + r.transferencia,
+      }))
+      .sort((a, b) =>
+        a.branchNombre.localeCompare(b.branchNombre, 'es') ||
+        a.cobradorNombre.localeCompare(b.cobradorNombre, 'es'))
+    const subtotal = rows.reduce((s, r) => ({
+      efectivo:      s.efectivo      + r.efectivo,
+      tarjeta:       s.tarjeta       + r.tarjeta,
+      transferencia: s.transferencia + r.transferencia,
+      total:         s.total         + r.total,
+      fisico:        s.fisico        + r.efectivo + r.tarjeta,
+    }), { efectivo: 0, tarjeta: 0, transferencia: 0, total: 0, fisico: 0 })
+    return { fecha, rows, subtotal }
+  })
+
+  const totalSemana = dias.reduce((s, d) => ({
+    efectivo:      s.efectivo      + d.subtotal.efectivo,
+    tarjeta:       s.tarjeta       + d.subtotal.tarjeta,
+    transferencia: s.transferencia + d.subtotal.transferencia,
+    total:         s.total         + d.subtotal.total,
+    fisico:        s.fisico        + d.subtotal.fisico,
+  }), { efectivo: 0, tarjeta: 0, transferencia: 0, total: 0, fisico: 0 })
+
+  return {
+    desde, hasta, dias, totalSemana,
+    sucursales: sucursalesInfo.map((b) => b.nombre).sort((a, b) => a.localeCompare(b, 'es')),
   }
 }

@@ -59,6 +59,16 @@ const REPORTES: ReporteCard[] = [
     iconText: 'text-blue-400',
   },
   {
+    href: '/reportes/cartera-detalle',
+    titulo: 'Reporte de cartera (detalle)',
+    descripcion: 'Imprimible por coordinador con cada cliente: datos de contacto, aval, producto, grupo, cuota en la que va y saldo adeudado.',
+    icon: DollarSign,
+    color: 'border-blue-500/40',
+    iconBg: 'bg-blue-500/15',
+    iconText: 'text-blue-300',
+    soloRoles: ['DIRECTOR_GENERAL', 'DIRECTOR_COMERCIAL', 'SUPER_ADMIN'],
+  },
+  {
     href: '/reportes/cobranza',
     titulo: 'Cobranza',
     descripcion: 'Cobranza efectiva por método (efectivo, tarjeta, transferencia) y periodo.',
@@ -154,6 +164,7 @@ const REPORTES: ReporteCard[] = [
 const OPERATIVOS_QUE_MC_NO_VE = new Set([
   '/reportes/cumplimiento',
   '/reportes/cartera',
+  '/reportes/cartera-detalle',
   '/reportes/cobranza',
   '/reportes/mora',
   '/reportes/moras',

@@ -784,3 +784,221 @@ export async function getFiltrosOpciones(user: AccessUser, companyId: string) {
   ])
   return { branches, cobradores }
 }
+
+// ─── Cartera DETALLE por cliente (Reporte de Cartera DG/DC/SA) ─────────
+
+/**
+ * Fila del reporte detallado de cartera: una línea por crédito ACTIVO,
+ * con información de cliente, aval, próximo pago, saldo adeudado,
+ * producto y grupo (si aplica).
+ *
+ * Diseñado para imprimirse agrupado por (sucursal → cobrador → clientes),
+ * para que cada coordinador tenga su "archivo de cartera" imprimible
+ * con todo el detalle de contacto y estatus del crédito.
+ */
+export interface CarteraDetalleRow {
+  loanId:         string
+  branchId:       string
+  branchNombre:   string
+  cobradorId:     string
+  cobradorNombre: string
+  // Cliente
+  clienteNombre:   string
+  clienteTelefono: string | null
+  clienteDomicilio: string | null
+  // Aval
+  avalNombre:    string | null
+  avalTelefono:  string | null
+  avalDireccion: string | null
+  // Crédito
+  tipo:          LoanType
+  grupoNombre:   string | null       // solo SOLIDARIO
+  capitalOtorgado: number            // loan.capital
+  montoReal:       number            // lo que físicamente recibió el cliente
+  pagoPorPeriodo:  number            // semanal / quincenal / diario según tipo
+  // Avance
+  numeroProximoPago:   number | null  // # de la próxima cuota PENDING/OVERDUE/PARTIAL
+  montoProximoPago:    number | null  // montoEsperado de esa cuota (o restante si PARTIAL)
+  totalAdeudado:       number         // Σ(montoEsperado - montoPagado) de cuotas no cerradas
+  // Útiles para ordenar en el print
+  plazo:           number
+  numeroPagosHechos: number
+}
+
+export interface CarteraDetalleSnapshot {
+  rows: CarteraDetalleRow[]
+}
+
+export async function getCarteraDetalle(
+  user: AccessUser,
+  companyId: string,
+  filtros: ReporteFiltros = {},
+): Promise<CarteraDetalleSnapshot> {
+  const where: Prisma.LoanWhereInput = {
+    ...buildLoanWhere(user, companyId, filtros),
+    estado: 'ACTIVE',
+  }
+
+  const loans = await prisma.loan.findMany({
+    where,
+    select: {
+      id: true,
+      tipo: true,
+      capital: true,
+      montoReal: true,
+      pagoSemanal: true,
+      pagoDiario: true,
+      pagoQuincenal: true,
+      plazo: true,
+      // Aval (vive en Loan, no en Client)
+      avalNombre: true,
+      avalNombres: true,
+      avalApellidoPaterno: true,
+      avalApellidoMaterno: true,
+      avalTelefono: true,
+      avalDireccion: true,
+      avalDomicilioCalle: true,
+      avalDomicilioNumExt: true,
+      avalDomicilioNumInt: true,
+      avalDomicilioColonia: true,
+      avalDomicilioMunicipio: true,
+      avalDomicilioEstado: true,
+      avalDomicilioCP: true,
+      branch:   { select: { id: true, nombre: true } },
+      cobrador: { select: { id: true, nombre: true } },
+      client:   {
+        select: {
+          nombreCompleto: true,
+          telefono: true,
+          domicilio: true,
+          domicilioCalle: true,
+          domicilioNumExt: true,
+          domicilioNumInt: true,
+          domicilioColonia: true,
+          domicilioMunicipio: true,
+          domicilioEstado: true,
+          domicilioCP: true,
+        },
+      },
+      loanGroup: { select: { nombre: true } },
+      schedule: {
+        select: {
+          numeroPago: true,
+          estado: true,
+          montoEsperado: true,
+          montoPagado: true,
+          fechaVencimiento: true,
+        },
+        orderBy: { numeroPago: 'asc' },
+      },
+    },
+  })
+
+  // Armar el domicilio (libre si existe; si no, compuesto de subcampos)
+  function armarDomicilio(
+    libre: string | null,
+    calle: string | null,
+    numExt: string | null,
+    numInt: string | null,
+    colonia: string | null,
+    municipio: string | null,
+    estado: string | null,
+    cp: string | null,
+  ): string | null {
+    const trimmed = libre?.trim()
+    if (trimmed) return trimmed
+    const partes = [
+      calle,
+      numExt ? `#${numExt}` : null,
+      numInt ? `Int. ${numInt}` : null,
+      colonia,
+      municipio,
+      estado,
+      cp ? `CP ${cp}` : null,
+    ].filter((x): x is string => !!x && x.trim().length > 0)
+    return partes.length ? partes.join(', ') : null
+  }
+
+  // Aval nombre: libre si existe; si no, los subcampos
+  function armarAval(
+    libre: string | null,
+    nombres: string | null,
+    apP: string | null,
+    apM: string | null,
+  ): string | null {
+    const t = libre?.trim()
+    if (t) return t
+    const compuesto = [nombres, apP, apM]
+      .filter((x): x is string => !!x && x.trim().length > 0)
+      .join(' ').trim()
+    return compuesto || null
+  }
+
+  const rows: CarteraDetalleRow[] = loans.map((l) => {
+    // Próximo pago = primera cuota no cerrada (PENDING/OVERDUE/PARTIAL)
+    const cerrados: Array<string> = ['PAID', 'ADVANCE', 'FINANCIADO']
+    const prox = l.schedule.find((s) => !cerrados.includes(s.estado as string))
+    const pagosHechos = l.schedule.filter((s) => s.estado === 'PAID' || s.estado === 'ADVANCE').length
+
+    const totalAdeudado = l.schedule
+      .filter((s) => !cerrados.includes(s.estado as string))
+      .reduce((sum, s) => sum + Math.max(0, Number(s.montoEsperado) - Number(s.montoPagado)), 0)
+
+    const pagoPorPeriodo =
+      l.tipo === 'AGIL'                  ? Number(l.pagoDiario ?? 0)
+      : l.tipo === 'FIDUCIARIO' && l.pagoQuincenal ? Number(l.pagoQuincenal)
+      : Number(l.pagoSemanal ?? 0)
+
+    return {
+      loanId:         l.id,
+      branchId:       l.branch.id,
+      branchNombre:   l.branch.nombre,
+      cobradorId:     l.cobrador.id,
+      cobradorNombre: l.cobrador.nombre,
+      clienteNombre:   l.client.nombreCompleto,
+      clienteTelefono: l.client.telefono ?? null,
+      clienteDomicilio: armarDomicilio(
+        l.client.domicilio,
+        l.client.domicilioCalle,
+        l.client.domicilioNumExt,
+        l.client.domicilioNumInt,
+        l.client.domicilioColonia,
+        l.client.domicilioMunicipio,
+        l.client.domicilioEstado,
+        l.client.domicilioCP,
+      ),
+      avalNombre:    armarAval(l.avalNombre, l.avalNombres, l.avalApellidoPaterno, l.avalApellidoMaterno),
+      avalTelefono:  l.avalTelefono ?? null,
+      avalDireccion: armarDomicilio(
+        l.avalDireccion,
+        l.avalDomicilioCalle,
+        l.avalDomicilioNumExt,
+        l.avalDomicilioNumInt,
+        l.avalDomicilioColonia,
+        l.avalDomicilioMunicipio,
+        l.avalDomicilioEstado,
+        l.avalDomicilioCP,
+      ),
+      tipo:          l.tipo,
+      grupoNombre:   l.tipo === 'SOLIDARIO' ? (l.loanGroup?.nombre ?? null) : null,
+      capitalOtorgado: Number(l.capital),
+      montoReal:       Number(l.montoReal),
+      pagoPorPeriodo,
+      numeroProximoPago: prox?.numeroPago ?? null,
+      montoProximoPago:  prox
+        ? Math.max(0, Number(prox.montoEsperado) - Number(prox.montoPagado))
+        : null,
+      totalAdeudado,
+      plazo:            l.plazo,
+      numeroPagosHechos: pagosHechos,
+    }
+  })
+
+  // Orden: sucursal → cobrador → cliente
+  rows.sort((a, b) =>
+    a.branchNombre.localeCompare(b.branchNombre, 'es') ||
+    a.cobradorNombre.localeCompare(b.cobradorNombre, 'es') ||
+    a.clienteNombre.localeCompare(b.clienteNombre, 'es'))
+
+  return { rows }
+}

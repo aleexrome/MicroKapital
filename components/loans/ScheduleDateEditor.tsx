@@ -233,7 +233,9 @@ export function ScheduleDateEditor({ loanId, schedule, canCapture, canEditDates,
           ((s.estado === 'PENDING' || s.estado === 'PARTIAL') && dueDate < today)
 
         const canApplyRow  = canUndo && (s.estado === 'PENDING' || s.estado === 'OVERDUE' || s.estado === 'PARTIAL')
-        const canUndoRow   = canUndo && s.estado === 'PAID'
+        // Revertir también funciona en PARTIAL: elimina los abonos
+        // capturados y deja la cuota en PENDING limpia.
+        const canUndoRow   = canUndo && (s.estado === 'PAID' || s.estado === 'PARTIAL')
 
         const isPaidStatus = s.estado === 'PAID' || s.estado === 'ADVANCE' || s.estado === 'FINANCIADO'
         const infoOpen = openInfoId === s.id

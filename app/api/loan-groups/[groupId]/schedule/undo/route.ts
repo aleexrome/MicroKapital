@@ -40,10 +40,13 @@ export async function POST(
     ? { loanGroupId: params.groupId, companyId: companyId! }
     : { loanGroupId: params.groupId, companyId: companyId!, branchId: userBranchId! }
 
+  // Se revierten tanto PAID como PARTIAL — un PARTIAL grupal queda
+  // frecuentemente cuando se aplicó mal un abono y hay que limpiar la
+  // cuota entera del grupo para re-capturar.
   const schedules = await prisma.paymentSchedule.findMany({
     where: {
       numeroPago,
-      estado: 'PAID',
+      estado: { in: ['PAID', 'PARTIAL'] },
       loan: loanFilter,
     },
     include: {
@@ -62,7 +65,7 @@ export async function POST(
 
   if (schedules.length === 0) {
     return NextResponse.json(
-      { error: 'No hay pagos realizados para este número de pago en el grupo' },
+      { error: 'No hay cuotas pagadas ni parciales para este número de pago en el grupo' },
       { status: 404 }
     )
   }

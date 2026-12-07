@@ -72,8 +72,11 @@ export async function POST(
   if (!schedule) {
     return NextResponse.json({ error: 'Pago no encontrado' }, { status: 404 })
   }
-  if (schedule.estado !== 'PAID') {
-    return NextResponse.json({ error: 'Este pago no está marcado como PAID' }, { status: 400 })
+  // Se puede revertir PAID o PARTIAL. Un PARTIAL elimina los abonos
+  // capturados y deja la cuota en PENDING limpia — útil cuando se
+  // capturó un abono erróneo y hay que empezar la cuota de cero.
+  if (schedule.estado !== 'PAID' && schedule.estado !== 'PARTIAL') {
+    return NextResponse.json({ error: 'Solo se pueden revertir cuotas pagadas o parcialmente pagadas' }, { status: 400 })
   }
 
   const snapshotAntes = {

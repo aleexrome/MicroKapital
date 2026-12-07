@@ -290,7 +290,10 @@ export function GrupoCalendar({
               // ni deshacer desde aquí — para revertir una renovación hay
               // que deshacer desde el préstamo original).
               const canApplyRow = canActGroup && row.estado !== 'PAID' && row.estado !== 'FINANCIADO'
-              const canUndoRow  = canActGroup && row.estado === 'PAID'
+              // Revertir funciona para la cuota grupal cuando está PAID
+              // o PARTIAL — un PARTIAL grupal deja todos los integrantes
+              // con abonos erróneos que hay que limpiar de una.
+              const canUndoRow  = canActGroup && (row.estado === 'PAID' || row.estado === 'PARTIAL')
               const isOverdue   = row.estado === 'OVERDUE'
 
               return (

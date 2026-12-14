@@ -80,6 +80,12 @@ interface ScheduleItem {
     monto: number
     fechaHora: string
     ticketNumero: string | null
+    /** Método del Payment. TRANSFER + statusTransferencia=PENDIENTE
+     *  significa que el coord ya lo capturó pero el GZ no ha
+     *  verificado — el schedule sigue en PENDING/OVERDUE pero la
+     *  cuota ya está "cubierta en verificación". */
+    metodoPago?: 'CASH' | 'CARD' | 'TRANSFER'
+    statusTransferencia?: 'PENDIENTE' | 'VERIFICADO' | 'RECHAZADO' | null
   }>
   /** Moras/multas asociadas al pago. Puede haber hasta 2 (una MULTA y
    *  una MORA) porque el mismo schedule puede acumular ambos recargos. */
@@ -237,6 +243,23 @@ export function ScheduleDateEditor({ loanId, schedule, canCapture, canEditDates,
         // capturados y deja la cuota en PENDING limpia.
         const canUndoRow   = canUndo && (s.estado === 'PAID' || s.estado === 'PARTIAL')
 
+        // Suma de transferencias YA capturadas por esta cuota que aún
+        // están esperando verificación. Si cubren lo que falta, se
+        // bloquea el botón Capturar — no permitir meter otra captura
+        // encima de una pendiente (evita duplicados por confusión).
+        const pendienteVerifSum = (s.parciales ?? []).reduce(
+          (sum, p) =>
+            p.metodoPago === 'TRANSFER' && p.statusTransferencia === 'PENDIENTE'
+              ? sum + p.monto
+              : sum,
+          0,
+        )
+        const faltanteReal = Math.max(
+          0,
+          s.montoEsperado - (s.montoPagado ?? 0) - pendienteVerifSum,
+        )
+        const yaCubiertaConPendientes = pendienteVerifSum > 0 && faltanteReal <= 0.009
+
         const isPaidStatus = s.estado === 'PAID' || s.estado === 'ADVANCE' || s.estado === 'FINANCIADO'
         const infoOpen = openInfoId === s.id
 
@@ -342,12 +365,21 @@ export function ScheduleDateEditor({ loanId, schedule, canCapture, canEditDates,
             )}
 
             {canCapture && (s.estado === 'PENDING' || s.estado === 'OVERDUE' || s.estado === 'PARTIAL') && (
-              <a
-                href={`/cobros/capturar/${s.id}`}
-                className="ml-auto flex items-center gap-1 text-xs border rounded px-2 py-1 hover:bg-gray-50 transition-colors shrink-0"
-              >
-                Capturar
-              </a>
+              yaCubiertaConPendientes ? (
+                <span
+                  className="ml-auto flex items-center gap-1 text-xs border border-dashed border-amber-500/40 rounded px-2 py-1 bg-amber-500/10 text-amber-200 shrink-0 cursor-default"
+                  title="Ya hay una transferencia por el monto completo esperando verificación del GZ. No captures otra."
+                >
+                  ⏳ En verificación
+                </span>
+              ) : (
+                <a
+                  href={`/cobros/capturar/${s.id}`}
+                  className="ml-auto flex items-center gap-1 text-xs border rounded px-2 py-1 hover:bg-gray-50 transition-colors shrink-0"
+                >
+                  Capturar
+                </a>
+              )
             )}
 
             {/* Aplicar Pago — solo Director, para filas PENDING / OVERDUE / PARTIAL.
@@ -456,44 +488,92 @@ export function ScheduleDateEditor({ loanId, schedule, canCapture, canEditDates,
             </div>
           )}
 
-          {/* Desglose de parciales — se muestra cuando hay más de un
-              cobro en la cuota, o cuando está en estado PARTIAL (aunque
-              sea un solo cobro). Cada sub-fila indica fecha, monto y
-              ticket. Al final se agrega una línea con el adeudo actual. */}
+          {/* Desglose de parciales — se muestra SIEMPRE que haya al
+              menos un Payment registrado (aunque sea una sola transfer
+              pendiente de verificación). Antes solo se mostraba si
+              había >1 parcial o estado=PARTIAL; eso hacía que un coord
+              capturara una transfer, no la viera en el calendario y
+              terminara capturando otra duplicada. Ahora apenas aparece
+              un pago, se ve aquí con su estado (pendiente/verificado).
+              Al final se agrega una línea con el adeudo real
+              descontando los pagos ya respaldados + los pendientes
+              por verificar. */}
           {(() => {
             const parciales = s.parciales ?? []
-            const mostrarDesglose = parciales.length > 1 || s.estado === 'PARTIAL'
-            if (!mostrarDesglose || parciales.length === 0) return null
-            const adeudo = Math.max(0, s.montoEsperado - (s.montoPagado ?? 0))
+            if (parciales.length === 0) return null
+            const pendienteVerifSum = parciales.reduce(
+              (sum, p) =>
+                p.metodoPago === 'TRANSFER' && p.statusTransferencia === 'PENDIENTE'
+                  ? sum + p.monto
+                  : sum,
+              0,
+            )
+            const adeudo = Math.max(
+              0,
+              s.montoEsperado - (s.montoPagado ?? 0) - pendienteVerifSum,
+            )
             return (
               <div className="ml-7 mt-1 mb-1 pl-2 border-l-2 border-dashed border-emerald-400/40 space-y-1">
-                {parciales.map((p, i) => (
-                  <div
-                    key={p.id}
-                    className="flex items-center gap-2 text-xs"
-                  >
-                    <span className="text-muted-foreground shrink-0">
-                      {i + 1 === parciales.length ? '└─' : '├─'}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {new Date(p.fechaHora).toLocaleString('es-MX', {
-                        day: '2-digit', month: '2-digit', year: '2-digit',
-                        hour: '2-digit', minute: '2-digit',
-                      })}
-                    </span>
-                    <span className="font-medium text-emerald-400">{formatMoney(p.monto)}</span>
-                    {p.ticketNumero && (
-                      <span className="ml-auto text-[10px] text-muted-foreground font-mono">
-                        {p.ticketNumero}
+                {parciales.map((p, i) => {
+                  const esTransferPend =
+                    p.metodoPago === 'TRANSFER' && p.statusTransferencia === 'PENDIENTE'
+                  return (
+                    <div
+                      key={p.id}
+                      className="flex items-center gap-2 text-xs"
+                    >
+                      <span className="text-muted-foreground shrink-0">
+                        {i + 1 === parciales.length ? '└─' : '├─'}
                       </span>
-                    )}
+                      <span className="text-muted-foreground">
+                        {new Date(p.fechaHora).toLocaleString('es-MX', {
+                          day: '2-digit', month: '2-digit', year: '2-digit',
+                          hour: '2-digit', minute: '2-digit',
+                        })}
+                      </span>
+                      <span className={esTransferPend
+                        ? 'font-medium text-amber-300'
+                        : 'font-medium text-emerald-400'}>
+                        {formatMoney(p.monto)}
+                      </span>
+                      {esTransferPend && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200"
+                          title="Transferencia capturada — esperando que el GZ la verifique"
+                        >
+                          ⏳ Pendiente verif.
+                        </span>
+                      )}
+                      {p.ticketNumero && (
+                        <span className="ml-auto text-[10px] text-muted-foreground font-mono">
+                          {p.ticketNumero}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+                {pendienteVerifSum > 0 && (
+                  <div className="flex items-center gap-2 text-xs pt-1 border-t border-border/30">
+                    <span className="text-muted-foreground shrink-0">→</span>
+                    <span className="text-muted-foreground">En verificación:</span>
+                    <span className="ml-auto font-semibold text-amber-300">
+                      {formatMoney(pendienteVerifSum)}
+                    </span>
                   </div>
-                ))}
+                )}
                 {adeudo > 0 && (
                   <div className="flex items-center gap-2 text-xs pt-1 border-t border-border/30">
                     <span className="text-muted-foreground shrink-0">→</span>
                     <span className="text-muted-foreground">Adeudo de esta cuota:</span>
                     <span className="ml-auto font-semibold text-amber-400">{formatMoney(adeudo)}</span>
+                  </div>
+                )}
+                {adeudo === 0 && pendienteVerifSum > 0 && (
+                  <div className="flex items-center gap-2 text-xs pt-1 border-t border-border/30">
+                    <span className="text-muted-foreground shrink-0">→</span>
+                    <span className="text-amber-300">
+                      Cuota cubierta — esperando verificación para cerrar
+                    </span>
                   </div>
                 )}
               </div>

@@ -552,28 +552,11 @@ export function ScheduleDateEditor({ loanId, schedule, canCapture, canEditDates,
                     </div>
                   )
                 })}
-                {pendienteVerifSum > 0 && (
-                  <div className="flex items-center gap-2 text-xs pt-1 border-t border-border/30">
-                    <span className="text-muted-foreground shrink-0">→</span>
-                    <span className="text-muted-foreground">En verificación:</span>
-                    <span className="ml-auto font-semibold text-amber-300">
-                      {formatMoney(pendienteVerifSum)}
-                    </span>
-                  </div>
-                )}
                 {adeudo > 0 && (
                   <div className="flex items-center gap-2 text-xs pt-1 border-t border-border/30">
                     <span className="text-muted-foreground shrink-0">→</span>
                     <span className="text-muted-foreground">Adeudo de esta cuota:</span>
                     <span className="ml-auto font-semibold text-amber-400">{formatMoney(adeudo)}</span>
-                  </div>
-                )}
-                {adeudo === 0 && pendienteVerifSum > 0 && (
-                  <div className="flex items-center gap-2 text-xs pt-1 border-t border-border/30">
-                    <span className="text-muted-foreground shrink-0">→</span>
-                    <span className="text-amber-300">
-                      Cuota cubierta — esperando verificación para cerrar
-                    </span>
                   </div>
                 )}
               </div>

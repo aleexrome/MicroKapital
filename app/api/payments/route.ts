@@ -208,19 +208,43 @@ export async function POST(req: NextRequest) {
   // ── Anti-sobrepago dentro de la misma cuota ────────────────────────────
   const montoEsperado = Number(schedule.montoEsperado)
   const yaPagado = Number(schedule.montoPagado ?? 0)
-  const montoFaltante = Math.max(0, montoEsperado - yaPagado)
+  // Transferencias de la MISMA cuota que ya se capturaron y están en
+  // espera de verificación (statusTransferencia=PENDIENTE). Ese dinero
+  // no se refleja en `schedule.montoPagado` hasta que el GZ lo valide,
+  // pero sí "ocupa" espacio de la cuota — un nuevo cobro que rebase
+  // el restante real duplica. Antes esta guardia no existía: un coord
+  // capturaba una transfer de $1,190, no la veía en el calendario y
+  // capturaba otra igual; ambas quedaban PENDIENTES.
+  const transferenciasPendientes = await prisma.payment.aggregate({
+    where: {
+      scheduleId: schedule.id,
+      canceledAt: null,
+      metodoPago: 'TRANSFER',
+      statusTransferencia: 'PENDIENTE',
+    },
+    _sum: { monto: true },
+  })
+  const pendienteSinVerificar = Number(transferenciasPendientes._sum.monto ?? 0)
+  const montoFaltante = Math.max(0, montoEsperado - yaPagado - pendienteSinVerificar)
   if (data.monto > montoFaltante) {
     const overrideAdmin = esOpAdmin && data.excedeMontoConfirmado === true
     if (!overrideAdmin) {
+      // Dos mensajes distintos: si lo que ocupa el espacio es una
+      // transferencia pendiente, le decimos al coord que espere la
+      // verificación — no que revise si es duplicado.
+      const message =
+        pendienteSinVerificar > 0 && yaPagado + pendienteSinVerificar >= montoEsperado
+          ? `Esta cuota ya tiene una transferencia de $${pendienteSinVerificar.toFixed(2)} esperando verificación del GZ. No captures otra — en cuanto el GZ la valide, la cuota queda cerrada.`
+          : yaPagado > 0 || pendienteSinVerificar > 0
+            ? `Esta cuota ya tiene $${yaPagado.toFixed(2)} cobrado${pendienteSinVerificar > 0 ? ` + $${pendienteSinVerificar.toFixed(2)} en verificación` : ''} y solo faltan $${montoFaltante.toFixed(2)}. El monto de $${data.monto.toFixed(2)} la sobrepasa — revisa que no sea cobro duplicado.`
+            : `El cobro de $${data.monto.toFixed(2)} excede el monto esperado de la cuota ($${montoEsperado.toFixed(2)}). Revisa que no estés capturando un cobro duplicado.`
       return NextResponse.json(
         {
           error: 'PAGO_EXCEDE_MONTO',
-          message:
-            yaPagado > 0
-              ? `Esta cuota ya tiene $${yaPagado.toFixed(2)} cobrado y faltan $${montoFaltante.toFixed(2)}. El monto de $${data.monto.toFixed(2)} la sobrepasa — revisa que no sea cobro duplicado.`
-              : `El cobro de $${data.monto.toFixed(2)} excede el monto esperado de la cuota ($${montoEsperado.toFixed(2)}). Revisa que no estés capturando un cobro duplicado.`,
+          message,
           montoEsperado,
           yaPagado,
+          pendienteSinVerificar,
           montoFaltante,
         },
         { status: 400 }

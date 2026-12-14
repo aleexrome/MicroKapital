@@ -265,7 +265,14 @@ export default async function PrestamoDetallePage({ params }: { params: { id: st
   // Mapa de scheduleId → cada Payment individual, para desglosar
   // parciales debajo del pago en el calendario ("Pago 5 · $200 el 12/03,
   // $300 el 15/03, adeudo $400").
-  type ParcialItem = { id: string; monto: number; fechaHora: string; ticketNumero: string | null }
+  type ParcialItem = {
+    id: string
+    monto: number
+    fechaHora: string
+    ticketNumero: string | null
+    metodoPago?: 'CASH' | 'CARD' | 'TRANSFER'
+    statusTransferencia?: 'PENDIENTE' | 'VERIFICADO' | 'RECHAZADO' | null
+  }
   const parcialesMap: Record<string, ParcialItem[]> = {}
 
   const puedeVerInfoPago = canViewInterestData(rol)
@@ -386,6 +393,12 @@ export default async function PrestamoDetallePage({ params }: { params: { id: st
       where: { scheduleId: { in: scheduleIds }, canceledAt: null },
       select: {
         id: true, scheduleId: true, monto: true, fechaHora: true,
+        // Necesarios para que el calendario muestre un badge "Pendiente
+        // verif." sobre transferencias no verificadas y bloquee la
+        // recaptura cuando la cuota ya está cubierta por una transfer
+        // esperando verificación.
+        metodoPago: true,
+        statusTransferencia: true,
         tickets: {
           where: { anulado: false, esReimpresion: false },
           select: { numeroTicket: true },
@@ -425,6 +438,9 @@ export default async function PrestamoDetallePage({ params }: { params: { id: st
           monto: Number(p.monto),
           fechaHora: p.fechaHora.toISOString(),
           ticketNumero: p.tickets[0]?.numeroTicket ?? null,
+          metodoPago: p.metodoPago,
+          statusTransferencia: (p.statusTransferencia ?? null) as
+            | 'PENDIENTE' | 'VERIFICADO' | 'RECHAZADO' | null,
         })
       }
     }

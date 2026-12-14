@@ -300,8 +300,12 @@ export default async function PrestamoDetallePage({ params }: { params: { id: st
       }
 
       // Pagos capturados por coordinador/cobrador (Payment record).
+      // Excluye los Payment cancelados — si no, en el detalle del
+      // préstamo el schedule sigue mostrando un pago muerto (sin ticket,
+      // sin sumar al montoPagado) y los desgloses por parcial lo
+      // listan como si fuera real.
       const pagosInfo = await prisma.payment.findMany({
-        where: { scheduleId: { in: scheduleIds } },
+        where: { scheduleId: { in: scheduleIds }, canceledAt: null },
         select: {
           scheduleId: true,
           fechaHora: true,
@@ -374,9 +378,12 @@ export default async function PrestamoDetallePage({ params }: { params: { id: st
       }
     }
 
-    // Tickets + parciales — independiente del rol, todos los ven en sus filas
+    // Tickets + parciales — independiente del rol, todos los ven en sus filas.
+    // Filtrar los cancelados: si un coord duplicó una transferencia y DG
+    // la canceló (canceledAt != null), no debe aparecer en el desglose
+    // de la cuota ni contar para el badge de parciales.
     const pagos = await prisma.payment.findMany({
-      where: { scheduleId: { in: scheduleIds } },
+      where: { scheduleId: { in: scheduleIds }, canceledAt: null },
       select: {
         id: true, scheduleId: true, monto: true, fechaHora: true,
         tickets: {

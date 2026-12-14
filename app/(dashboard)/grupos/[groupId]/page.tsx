@@ -163,9 +163,11 @@ export default async function GrupoCalendarioPage({ params }: { params: { groupI
         }
       }
 
-      // Pagos capturados normalmente — fallback si no hay audit
+      // Pagos capturados normalmente — fallback si no hay audit.
+      // Excluye cancelados para que un Payment duplicado soft-deleted
+      // no aparezca en el calendario del grupo.
       const pagosInfo = await prisma.payment.findMany({
-        where: { scheduleId: { in: scheduleIds } },
+        where: { scheduleId: { in: scheduleIds }, canceledAt: null },
         select: {
           scheduleId: true,
           fechaHora: true,

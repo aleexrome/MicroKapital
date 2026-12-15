@@ -420,6 +420,9 @@ model Client {
   moraCobros      MoraCobro[]
 
   @@index([companyId, nombreNormalizado])
+  // Lookups típicos: cartera de un cobrador / sucursal.
+  @@index([cobradorId, eliminadoEn])
+  @@index([branchId, eliminadoEn])
 }
 
 model ClientDocument {
@@ -612,6 +615,13 @@ model Loan {
   notificacionesLimbo       NotificacionLimbo[]
   solicitudCancelacionLimbo SolicitudCancelacionLimbo?
   moraCobros                MoraCobro[]
+
+  // Lookups frecuentes: cartera activa por cobrador/sucursal y
+  // desembolsos por ventana de fechas (banca, reportes de colocación).
+  @@index([cobradorId, estado])
+  @@index([branchId, estado])
+  @@index([branchId, fechaDesembolso])
+  @@index([estado, fechaDesembolso])
 }
 
 model LoanDocument {
@@ -660,6 +670,10 @@ model PaymentSchedule {
   moraCobros MoraCobro[]
 
   @@unique([loanId, numeroPago])
+  // Lookups típicos: cuotas de una ventana de fechas (rutas, banca,
+  // dashboard) y cuotas no cerradas de un loan (undo, apply, cobros).
+  @@index([fechaVencimiento, estado])
+  @@index([loanId, estado])
 }
 
 // Registro de multa ($200 después de 2 PM del día del pago) o mora
@@ -771,6 +785,14 @@ model Payment {
   //   PaymentCobroMora   → este Payment respalda el cobro de la multa/mora.
   moraGenerada  MoraCobro?     @relation("PaymentGeneraMora")
   moraCobrada   MoraCobro?     @relation("PaymentCobroMora")
+
+  // Lookups frecuentes: pagos vivos de un schedule (desglose en
+  // calendario), pagos de un cobrador por ventana (banca/corte/mora),
+  // pagos por ventana global (reportes empresa).
+  @@index([scheduleId, canceledAt])
+  @@index([cobradorId, fechaHora])
+  @@index([fechaHora, canceledAt])
+  @@index([statusTransferencia, canceledAt])
 }
 
 model CashBreakdown {
@@ -860,6 +882,9 @@ model CashRegister {
   createdAt            DateTime       @default(now())
 
   @@unique([cobradorId, fecha])
+  // Lookups por ventana en banca/corte-del-dia a nivel sucursal.
+  @@index([branchId, fecha])
+  @@index([fecha])
 }
 
 model ScoreEvent {
@@ -1448,6 +1473,9 @@ model Corte {
   @@index([estado, fecha])
   @@index([consolidadoPadreId])
   @@index([tipo, fecha])
+  // Lookups de "cortes del user en una ventana" (semanal/dia) usado
+  // intensamente en yaEntregoCorteHoy / cortePendienteDe / dashboard.
+  @@index([userId, estado, fecha])
 }
 
 enum CorteTipo {

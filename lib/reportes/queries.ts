@@ -1,9 +1,17 @@
 import type { Prisma, LoanType } from '@prisma/client'
+import { unstable_cache } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { loanNotDeletedWhere, scopedLoanWhere, type AccessUser } from '@/lib/access'
 import { overdueWhere } from '@/lib/schedule'
 import { todayMx, startOfDayMx } from '@/lib/timezone'
 import { dailyBuckets, type DateRange } from './dateRanges'
+
+// Cache key stable para scope + filtros. Incluye el id del user para
+// no cruzar scopes entre usuarios, y una representación serializada
+// de los filtros activos.
+function reporteCacheKey(name: string, user: AccessUser, companyId: string, filtros: unknown): string[] {
+  return [`report:${name}:${companyId}:${user.id}:${JSON.stringify(filtros ?? {})}:v1`]
+}
 
 /**
  * Filtros que se aplican a todas las consultas de reportes. Se construyen
@@ -319,6 +327,22 @@ export interface MoraSnapshot {
 }
 
 export async function getMoraSnapshot(
+  user: AccessUser,
+  companyId: string,
+  filtros: ReporteFiltros = {},
+): Promise<MoraSnapshot> {
+  // Cache 30s por scope + filtros. El reporte de mora es pesado
+  // (overdueWhere + agregados por cliente) y rara vez se consulta
+  // dos veces en segundos distintos con cambios reales. 30s es un
+  // compromiso entre frescura y no reventar BD cada click.
+  return unstable_cache(
+    () => getMoraSnapshotNoCache(user, companyId, filtros),
+    reporteCacheKey('mora', user, companyId, filtros),
+    { revalidate: 30 },
+  )()
+}
+
+async function getMoraSnapshotNoCache(
   user: AccessUser,
   companyId: string,
   filtros: ReporteFiltros = {},
@@ -830,6 +854,22 @@ export interface CarteraDetalleSnapshot {
 }
 
 export async function getCarteraDetalle(
+  user: AccessUser,
+  companyId: string,
+  filtros: ReporteFiltros = {},
+): Promise<CarteraDetalleSnapshot> {
+  // Cache 30s por scope + filtros. El detalle de cartera carga N loans
+  // con sus 20+ campos de aval/domicilio/schedule — es la query más
+  // costosa de los reportes. 30s mantiene razonablemente fresco sin
+  // hacer trabajar al servidor en cada click.
+  return unstable_cache(
+    () => getCarteraDetalleNoCache(user, companyId, filtros),
+    reporteCacheKey('cartera-detalle', user, companyId, filtros),
+    { revalidate: 30 },
+  )()
+}
+
+async function getCarteraDetalleNoCache(
   user: AccessUser,
   companyId: string,
   filtros: ReporteFiltros = {},

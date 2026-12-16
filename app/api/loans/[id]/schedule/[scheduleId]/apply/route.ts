@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { createAuditLogAsync } from '@/lib/audit'
 import { todayMx } from '@/lib/timezone'
 import { detectarMora } from '@/lib/moras'
-import { assertNoDoublePayment, DoublePaymentError } from '@/lib/paymentGuard'
+import { assertNoDoublePayment, DoublePaymentError, assertNoPendingTransferDuplication, PendingTransferDuplicationError } from '@/lib/paymentGuard'
 import { z } from 'zod'
 
 // El "aplicar pago" lo usa Dirección/Op. Admin para registrar cobros que
@@ -74,6 +74,17 @@ export async function POST(
           cobradorId: true,
         },
       },
+      // Traemos las transferencias PENDIENTES de esta cuota para
+      // descontarlas del monto a aplicar — si ya hay una transfer de
+      // $1,400 esperando verificación, aplicar OTRA vez $1,400 duplica.
+      payments: {
+        where: {
+          canceledAt: null,
+          metodoPago: 'TRANSFER',
+          statusTransferencia: 'PENDIENTE',
+        },
+        select: { monto: true },
+      },
     },
   })
 
@@ -92,12 +103,22 @@ export async function POST(
   // El Payment creado al aplicar debe cubrir SOLO el faltante — si la cuota
   // ya traía un abono parcial (p.ej. coord capturó $7,000 y Dirección cierra
   // los $11,333.33 restantes de una cuota de $18,333.33), registrar el
-  // montoEsperado completo genera un sobre-cobro que duplica en caja/banca
-  // la parte ya capturada. Antes se usaba `monto = montoEsperado` fijo y por
-  // eso banca mostraba el pago inflado.
+  // montoEsperado completo genera un sobre-cobro que duplica en caja/banca.
+  // Si además hay una transfer PENDIENTE sobre la cuota, también se
+  // descuenta — si ya está cubierta, bloqueamos la aplicación con mensaje
+  // claro al user.
   const montoEsperadoNum = Number(schedule.montoEsperado)
   const montoPagadoPrev  = Number(schedule.montoPagado ?? 0)
-  const monto = Math.max(0, montoEsperadoNum - montoPagadoPrev)
+  const pendienteTransfer = schedule.payments.reduce((sum, p) => sum + Number(p.monto), 0)
+  const monto = Math.max(0, montoEsperadoNum - montoPagadoPrev - pendienteTransfer)
+  if (monto <= 0.009) {
+    return NextResponse.json({
+      error: 'CUOTA_YA_CUBIERTA',
+      message: pendienteTransfer > 0
+        ? `Esta cuota ya tiene $${pendienteTransfer.toFixed(2)} en transferencia esperando verificación del GZ. No apliques otro pago — cuando el GZ la valide, la cuota queda cerrada automáticamente.`
+        : 'La cuota ya está completamente cubierta.',
+    }, { status: 400 })
+  }
   // El movimiento de caja se registra contra el cobrador titular del crédito
   // (no contra el director que aplica), así la caja diaria del cobrador
   // refleja todo lo cobrado en su ruta — efectivo, tarjeta y transferencias.

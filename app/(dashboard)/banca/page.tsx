@@ -191,7 +191,7 @@ export default async function BancaPage({
 
   const branchWhere = sucursalFilterReal ? { branchId: sucursalFilterReal } : {}
 
-  const [branches, pagos, desembolsos, adicionales, retiros, moraCobros] = await Promise.all([
+  const [branches, pagos, desembolsos, adicionales, retiros, moraCobros, cuentasBancoRaw] = await Promise.all([
     // Sucursales de la empresa (para el filtro)
     prisma.branch.findMany({
       where: { companyId },
@@ -338,18 +338,19 @@ export default async function BancaPage({
       },
       orderBy: { createdAt: 'asc' },
     }),
+    // Cuentas bancarias — ahora entra en el Promise.all para no sumar
+    // otro round-trip en serie. Solo DG/DC/SA las necesitan (para el
+    // modal "Agregar mora" en el caso de TRANSFER).
+    esDireccion
+      ? prisma.companyBankAccount.findMany({
+          where:  { companyId, activa: true },
+          select: { id: true, titular: true, banco: true },
+          orderBy: { createdAt: 'asc' },
+        })
+      : Promise.resolve([]),
   ])
 
-  // Cuentas bancarias activas de la empresa — se pasan al botón
-  // "Agregar mora" para el caso de TRANSFER. Solo DG/DC/SA cargan,
-  // soloLectura (viewer por sucursal) no necesita.
-  const cuentasBanco = esDireccion
-    ? (await prisma.companyBankAccount.findMany({
-        where:  { companyId, activa: true },
-        select: { id: true, titular: true, banco: true },
-        orderBy: { createdAt: 'asc' },
-      })).map((c) => ({ id: c.id, nombre: c.titular, banco: c.banco }))
-    : []
+  const cuentasBanco = cuentasBancoRaw.map((c) => ({ id: c.id, nombre: c.titular, banco: c.banco }))
 
   // ── Rangos de cada semana (sáb→vie) para asignar cada registro ──
   const weekRanges = semanas.map((sat) => ({

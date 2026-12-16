@@ -39,15 +39,6 @@ export default async function PactadosDiaPage({
 
   const selectedBranch = isDirector ? (searchParams.branchId || null) : (myBranchId || null)
 
-  // Fetch branches for filter dropdown (directors only)
-  const branches = isDirector
-    ? await prisma.branch.findMany({
-        where: { companyId: companyId!, activa: true },
-        select: { id: true, nombre: true },
-        orderBy: { nombre: 'asc' },
-      })
-    : []
-
   // Alcance por rol/sucursal — fail-closed si falta sucursal. Además, si el
   // Director filtró por una sucursal específica, restringimos a ella.
   const loanWhere: Prisma.LoanWhereInput = {
@@ -57,49 +48,58 @@ export default async function PactadosDiaPage({
     ...(isDirector && selectedBranch ? { branchId: selectedBranch } : {}),
   }
 
-  // ── Fetch schedules due on the selected date ──────────────────────────────────
-  const schedules = await prisma.paymentSchedule.findMany({
-    where: {
-      fechaVencimiento: { gte: selectedDate, lt: nextDay },
-      loan: loanWhere,
-      estado: { not: 'FINANCIADO' },
-    },
-    select: {
-      id: true,
-      numeroPago: true,
-      montoEsperado: true,
-      estado: true,
-      fechaVencimiento: true,
-      loan: {
-        select: {
-          id: true,
-          tipo: true,
-          plazo: true,
-          branchId: true,
-          branch: { select: { id: true, nombre: true } },
-          cobradorId: true,
-          cobrador: { select: { id: true, nombre: true } },
-          client: { select: { id: true, nombreCompleto: true, telefono: true } },
-          loanGroup: { select: { id: true, nombre: true } },
-          diaPago: true,
+  // Branches (solo DG) + schedules del día en paralelo.
+  const [branches, schedules] = await Promise.all([
+    isDirector
+      ? prisma.branch.findMany({
+          where: { companyId: companyId!, activa: true },
+          select: { id: true, nombre: true },
+          orderBy: { nombre: 'asc' },
+        })
+      : Promise.resolve([]),
+    prisma.paymentSchedule.findMany({
+      where: {
+        fechaVencimiento: { gte: selectedDate, lt: nextDay },
+        loan: loanWhere,
+        estado: { not: 'FINANCIADO' },
+      },
+      select: {
+        id: true,
+        numeroPago: true,
+        montoEsperado: true,
+        estado: true,
+        fechaVencimiento: true,
+        loan: {
+          select: {
+            id: true,
+            tipo: true,
+            plazo: true,
+            branchId: true,
+            branch: { select: { id: true, nombre: true } },
+            cobradorId: true,
+            cobrador: { select: { id: true, nombre: true } },
+            client: { select: { id: true, nombreCompleto: true, telefono: true } },
+            loanGroup: { select: { id: true, nombre: true } },
+            diaPago: true,
+          },
+        },
+        // Include ALL payments for this schedule (not just those made on selected date)
+        payments: {
+          select: {
+            id: true,
+            monto: true,
+            metodoPago: true,
+            statusTransferencia: true,
+            fechaHora: true,
+            cobrador: { select: { nombre: true } },
+          },
+          orderBy: { fechaHora: 'asc' },
+          take: 1,
         },
       },
-      // Include ALL payments for this schedule (not just those made on selected date)
-      payments: {
-        select: {
-          id: true,
-          monto: true,
-          metodoPago: true,
-          statusTransferencia: true,
-          fechaHora: true,
-          cobrador: { select: { nombre: true } },
-        },
-        orderBy: { fechaHora: 'asc' },
-        take: 1,
-      },
-    },
-    orderBy: [{ loan: { branch: { nombre: 'asc' } } }, { loan: { cobrador: { nombre: 'asc' } } }],
-  })
+      orderBy: [{ loan: { branch: { nombre: 'asc' } } }, { loan: { cobrador: { nombre: 'asc' } } }],
+    }),
+  ])
 
   // ── Group: branchId → cobradorId → schedules ─────────────────────────────────
   type ScheduleRow = (typeof schedules)[number]

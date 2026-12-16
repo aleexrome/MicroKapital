@@ -34,47 +34,57 @@ export default async function DashboardLayout({
     if (!licenseResult.allowed) redirect('/licencia-suspendida')
   }
 
-  // Arqueo sorpresivo pendiente → congelar al usuario en la pantalla
-  // de captura. Lo chequeamos ANTES de renderizar cualquier contenido
-  // del dashboard. La propia pantalla de captura vive fuera de este
-  // layout (app/arqueo/pendiente/[id]/page.tsx) así que redirigir aquí
-  // no entra en loop.
+  // ── Pre-fetch TODO en paralelo (arqueo/corte pendiente + sidebar data)
+  // Antes esto corría en 6-8 awaits secuenciales (arqueo, corte, company,
+  // branch, treeData, extras del user). En el camino feliz ningún
+  // pendiente dispara redirect — el precio por disparar los "extras"
+  // juntos es mínimo y gana ~500ms-1s por render.
   //
-  // Try/catch defensivo: si por alguna razón la tabla ArqueoCaptura no
-  // existe (migración pendiente en producción) o Prisma falla la query,
-  // registramos el error pero NO rompemos el dashboard entero — mejor
-  // dejar al usuario trabajar que mostrar un 500 sobre todo el sistema.
-  // Es Next.js (que re-lanza `redirect()`), así que separamos el intento
-  // de encontrar el pendiente del redirect propiamente dicho.
-  let pendienteId: string | null = null
-  try {
-    const pendiente = await arqueoPendienteDe(prisma, userId)
-    pendienteId = pendiente?.id ?? null
-  } catch (e) {
-    console.error('[DashboardLayout] arqueoPendienteDe falló (migración pendiente?):', e)
-  }
+  // Try/catch por bloque: una query lenta/rota no debe romper el layout
+  // entero. Si arqueo o corte fallan, dejamos al user entrar; si tree
+  // falla, no se pinta el árbol pero el resto sigue.
+  const isDirectorEarly = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'MESA_CONTROL'
+  const isGerenteEarly  = rol === 'GERENTE_ZONAL' || rol === 'GERENTE'
+  const isCoordinadorEarly = rol === 'COORDINADOR' || rol === 'COBRADOR'
+
+  const [
+    arqueoPendienteRes,
+    cortePendienteRes,
+    companyRes,
+    branchRes,
+    userExtrasRes,
+  ] = await Promise.all([
+    arqueoPendienteDe(prisma, userId).catch((e) => {
+      console.error('[DashboardLayout] arqueoPendienteDe falló:', e)
+      return null
+    }),
+    cortePendienteDe(prisma, { id: userId, rol }).catch((e) => {
+      console.error('[DashboardLayout] cortePendienteDe falló:', e)
+      return null
+    }),
+    companyId
+      ? prisma.company.findUnique({ where: { id: companyId }, select: { nombre: true } }).catch(() => null)
+      : Promise.resolve(null),
+    branchId
+      ? prisma.branch.findUnique({ where: { id: branchId }, select: { nombre: true } }).catch(() => null)
+      : Promise.resolve(null),
+    // Trae en una sola query lo que antes eran 2 user.findUnique
+    // separados (zonaBranchIds + bancaViewerBranchId + fotoPerfilUrl).
+    prisma.user
+      .findUnique({
+        where: { id: userId },
+        select: { zonaBranchIds: true, bancaViewerBranchId: true, fotoPerfilUrl: true },
+      })
+      .catch(() => null),
+  ])
+
+  const pendienteId = arqueoPendienteRes?.id ?? null
   if (pendienteId) {
     redirect(`/arqueo/pendiente/${pendienteId}`)
   }
 
-  // Corte del día pendiente — misma regla que arqueo: si el user tiene
-  // un corte sin cerrar de días pasados (o del día actual pasado 18:00
-  // MX), se congela su pantalla hasta cerrar. DG/DC/SA exentos. Try/
-  // catch defensivo igual que arqueo.
-  //
-  // Excepciones al bloqueo: /caja (para imprimir ticket y ver cobranza
-  // del día) y /cortes/recibidos (para aceptar los que le entregaron
-  // otros). Sin estas excepciones el user NO podría cerrar su propio
-  // corte porque necesita el ticket impreso de /caja.
-  let cortePendienteId: string | null = null
-  let cortePendienteTipo: 'PROPIO' | 'SEMANAL_SIN_CERRAR' | null = null
-  try {
-    const c = await cortePendienteDe(prisma, { id: userId, rol })
-    cortePendienteId = c?.id ?? null
-    cortePendienteTipo = c?.tipo ?? null
-  } catch (e) {
-    console.error('[DashboardLayout] cortePendienteDe falló (migración pendiente?):', e)
-  }
+  const cortePendienteId   = cortePendienteRes?.id ?? null
+  const cortePendienteTipo = cortePendienteRes?.tipo ?? null
   if (cortePendienteId) {
     const pathname = headers().get('x-pathname') ?? ''
     // SEMANAL_SIN_CERRAR: el user cobró la semana pasada pero nunca
@@ -94,27 +104,13 @@ export default async function DashboardLayout({
     }
   }
 
-  // MESA_CONTROL ve toda la empresa (mismo alcance que Dirección) para poder
-  // navegar el árbol de cartera al revisar solicitudes por sucursal.
-  const isDirector    = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'MESA_CONTROL'
-  const isGerente     = rol === 'GERENTE_ZONAL' || rol === 'GERENTE'
-  const isCoordinador = rol === 'COORDINADOR' || rol === 'COBRADOR'
-
-  // ── Fetch empresa y sucursal ────────────────────────────────────────────────
-  let company: { nombre: string } | null = null
-  let branch: { nombre: string } | null = null
-  try {
-    ;[company, branch] = await Promise.all([
-      companyId
-        ? prisma.company.findUnique({ where: { id: companyId }, select: { nombre: true } })
-        : Promise.resolve(null),
-      branchId
-        ? prisma.branch.findUnique({ where: { id: branchId }, select: { nombre: true } })
-        : Promise.resolve(null),
-    ])
-  } catch (e) {
-    console.error('[Layout] Error fetching company/branch:', e)
-  }
+  // Datos de empresa + sucursal + extras del user ya vienen del
+  // Promise.all de arriba.
+  const company = companyRes
+  const branch = branchRes
+  const isDirector = isDirectorEarly
+  const isGerente  = isGerenteEarly
+  const isCoordinador = isCoordinadorEarly
 
   // ── Fetch árbol de cartera ──────────────────────────────────────────────────
   let treeData: BranchTreeData[] = []
@@ -126,13 +122,9 @@ export default async function DashboardLayout({
       if (isDirector) {
         branchIds = undefined // ve todo
       } else if (rol === 'GERENTE_ZONAL' || rol === 'GERENTE') {
-        // Leer zonaBranchIds directo de DB (más confiable que el JWT)
-        const dbUser = await prisma.user.findUnique({
-          where: { id: userId },
-          select: { zonaBranchIds: true },
-        })
-        const z = Array.isArray(dbUser?.zonaBranchIds) && dbUser.zonaBranchIds.length > 0
-          ? dbUser.zonaBranchIds as string[]
+        // zonaBranchIds viene del fetch combinado de userExtrasRes.
+        const z = Array.isArray(userExtrasRes?.zonaBranchIds) && userExtrasRes.zonaBranchIds.length > 0
+          ? userExtrasRes.zonaBranchIds as string[]
           : null
         if (z) {
           branchIds = z
@@ -200,21 +192,11 @@ export default async function DashboardLayout({
     treeData = []
   }
 
-  // Viewer de banca por sucursal: si el user tiene bancaViewerBranchId
-  // seteado, aparece el link /banca en el sidebar (aunque no sea DG/DC).
-  // De paso traemos fotoPerfilUrl para el avatar del sidebar.
-  let puedeVerBanca = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL'
-  let userFotoUrl: string | null = null
-  try {
-    const u = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { bancaViewerBranchId: true, fotoPerfilUrl: true },
-    })
-    if (!puedeVerBanca) puedeVerBanca = !!u?.bancaViewerBranchId
-    userFotoUrl = u?.fotoPerfilUrl ?? null
-  } catch (e) {
-    console.error('[Layout] Error fetching user extras:', e)
-  }
+  // Viewer de banca por sucursal + avatar: reutiliza el user.findUnique
+  // combinado del Promise.all de arriba.
+  const puedeVerBancaBase = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL'
+  const puedeVerBanca = puedeVerBancaBase || !!userExtrasRes?.bancaViewerBranchId
+  const userFotoUrl = userExtrasRes?.fotoPerfilUrl ?? null
 
   if (perfLog) {
     console.log(`[PERF] layout ${perfPath} ${Date.now() - startedAt}ms`)

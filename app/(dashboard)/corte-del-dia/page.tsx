@@ -43,36 +43,49 @@ export default async function CorteDelDiaPage() {
     redirect('/dashboard')
   }
 
-  const branchRow = branchId
-    ? await prisma.branch.findUnique({ where: { id: branchId }, select: { nombre: true } })
-    : null
-  const branchNombre = branchRow?.nombre ?? '—'
-
-  // ── Datos del user (COORD/CONC/GERENTE) ─────────────────────────────
-  const [parcialesPropios, consolidadosPropios, concentradora, receptoresValidos, snapIncremental] = await Promise.all([
-    // Lectura solo por userId — no requiere branchId. Las concentradoras
-    // tipo MESA_CONTROL (Carol) no tienen branchId propio porque son
-    // rol empresa; antes el check "hacesCorte && branchId" bloqueaba
-    // esta lectura y dejaba a Carol sin ver sus consolidados fantasma
-    // colgados del viernes, imposibles de entregar desde la UI.
+  // ── WAVE 1: queries sin dependencias cruzadas → todo en paralelo ────
+  // Antes esta sección tenía ~15 awaits en serie con pgbouncer
+  // (connection_limit bajo) y se sentía por 2-3s. Al paralelizar, el
+  // tiempo total colapsa al de la query más lenta. Cada closure puede
+  // hacer sus propios awaits internos si necesita encadenar.
+  const haceDosSemanas = new Date(fecha.getTime() - 14 * 24 * 60 * 60 * 1000)
+  const [
+    branchRow,
+    parcialesPropios,
+    consolidadosPropios,
+    concentradora,
+    receptoresValidos,
+    snapIncremental,
+    branchMarcadaComoConcentradora,
+    parcialesEntregadosRecibidos,
+    consolidadosPendientesConfirmar,
+    cortesHistoricos,
+    sucursalIdsParaTimeline,
+    desgloseDelDia,
+    pendientesCortes,
+    pend,
+    cashSemana,
+    cortesSemanaDetalle,
+    cobranzaEnVivo,
+  ] = await Promise.all([
+    branchId
+      ? prisma.branch.findUnique({ where: { id: branchId }, select: { nombre: true } })
+      : Promise.resolve(null),
+    // Parciales propios del día (hacesCorte).
     hacesCorte
       ? prisma.corte.findMany({
           where: { userId, fecha, tipo: 'PARCIAL' },
           orderBy: { numeroCorte: 'asc' },
-          include: {
-            receptor: { select: { id: true, nombre: true, rol: true } },
-          },
+          include: { receptor: { select: { id: true, nombre: true, rol: true } } },
         })
       : Promise.resolve([]),
+    // Consolidados propios (hoy + colgados en ABIERTO/RECHAZADO de días
+    // pasados, necesarios para que la concentradora pueda re-entregar).
     hacesCorte
       ? prisma.corte.findMany({
           where: {
             userId,
             tipo: 'CONSOLIDADO',
-            // Hoy + consolidados colgados de días pasados en estado
-            // ABIERTO o RECHAZADO (necesarios para que la concentradora
-            // pueda entregar o re-entregar los que la bloquean, aunque
-            // sean del viernes pasado y no de hoy).
             OR: [
               { fecha },
               { estado: { in: ['ABIERTO', 'RECHAZADO'] } },
@@ -86,26 +99,109 @@ export default async function CorteDelDiaPage() {
         })
       : Promise.resolve([]),
     hacesCorte && branchId ? concentradorDeSucursal(prisma, branchId) : Promise.resolve(null),
-    // receptoresValidosPara ya maneja el caso MESA_CONTROL sin branchId
-    // (busca si el user es concentrador de alguna sucursal activa).
+    hacesCorte ? receptoresValidosPara(prisma, { id: userId, branchId, companyId }) : Promise.resolve([]),
+    hacesCorte && branchId
+      ? snapshotParcialIncremental(prisma, userId, fecha)
+      : Promise.resolve({ efectivo: 0, tarjeta: 0, transferencia: 0, recibidoDeOtros: 0 }),
+    // ¿Está esta user marcada como concentrador de alguna sucursal?
+    // Se corre SIEMPRE en paralelo — la lógica derivada compara contra
+    // `concentradora` en el bloque de abajo.
+    prisma.branch.findFirst({
+      where:  { companyId: companyId!, concentradorUserId: userId, activa: true },
+      select: { id: true },
+    }),
+    // Parciales ENTREGADOS que me dirigieron (acepto como concentradora).
+    // No filtramos por fecha — un coord puede entregar hoy un corte de ayer.
     hacesCorte
-      ? receptoresValidosPara(prisma, { id: userId, branchId, companyId })
+      ? prisma.corte.findMany({
+          where: { receptorId: userId, tipo: 'PARCIAL', estado: 'ENTREGADO' },
+          orderBy: { entregadoAt: 'asc' },
+          include: { user: { select: { id: true, nombre: true, rol: true } } },
+        })
       : Promise.resolve([]),
-    hacesCorte && branchId ? snapshotParcialIncremental(prisma, userId, fecha) : Promise.resolve({ efectivo: 0, tarjeta: 0, transferencia: 0, recibidoDeOtros: 0 }),
+    // Consolidados pendientes que yo (DG/DC/SA) debo confirmar.
+    esReceptor
+      ? prisma.corte.findMany({
+          where: {
+            receptorId: userId,
+            companyId:  companyId!,
+            tipo:       { in: ['CONSOLIDADO', 'PARCIAL'] },
+            estado:     'ENTREGADO',
+          },
+          orderBy: { entregadoAt: 'asc' },
+          include: {
+            user:   { select: { id: true, nombre: true, rol: true } },
+            branch: { select: { id: true, nombre: true } },
+            consolidadoHijos: {
+              select: {
+                id: true, numeroCorte: true, totalAEntregar: true,
+                user: { select: { nombre: true } },
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    // Histórico 14 días. DG/DC/SA ven toda la empresa; el resto solo lo
+    // suyo (como dueño o como receptor).
+    prisma.corte.findMany({
+      where: {
+        companyId: companyId!,
+        fecha: { gte: haceDosSemanas, lt: fecha },
+        ...(esReceptor ? {} : { OR: [{ userId }, { receptorId: userId }] }),
+      },
+      orderBy: [{ fecha: 'desc' }, { numeroCorte: 'asc' }],
+      take: 300,
+      include: {
+        user:     { select: { id: true, nombre: true } },
+        receptor: { select: { id: true, nombre: true } },
+      },
+    }),
+    // Lista de sucursales para el timeline del día (DG/DC/SA todas).
+    esReceptor
+      ? prisma.branch.findMany({ where: { companyId: companyId! }, select: { id: true } })
+      : Promise.resolve(branchId ? [{ id: branchId }] : []),
+    hacesCorte
+      ? desgloseExtraDelDia(prisma, userId, fecha)
+      : Promise.resolve({ transferPendiente: 0, transferPendienteCount: 0, comisionApertura: 0, comisionAperturaCount: 0, seguroApertura: 0, seguroAperturaCount: 0 }),
+    esReceptor ? cortesPendientesPorSucursal(prisma, companyId!) : Promise.resolve([]),
+    hacesCorte ? cortePendienteDe(prisma, { id: userId, rol }) : Promise.resolve(null),
+    hacesCorte
+      ? prisma.cashRegister.findMany({
+          where: { cobradorId: userId, fecha: { gte: inicioSemanaMk(fecha), lte: fecha } },
+          select: { fecha: true, cobradoEfectivo: true, cobradoTarjeta: true, cobradoTransferencia: true },
+          orderBy: { fecha: 'asc' },
+        })
+      : Promise.resolve([]),
+    cortesSemanaDetalleParaUser(
+      prisma,
+      { id: userId, rol, branchId, zonaBranchIds: session.user.zonaBranchIds as string[] | null | undefined },
+      companyId!,
+      fecha,
+    ),
+    (esReceptor || rol === 'MESA_CONTROL')
+      ? prisma.cashRegister.findMany({
+          where: { fecha, branch: { companyId: companyId! } },
+          select: {
+            cobradoEfectivo:      true,
+            cobradoTarjeta:       true,
+            cobradoTransferencia: true,
+            cobrador: { select: { id: true, nombre: true, rol: true, activo: true } },
+            branch:   { select: { id: true, nombre: true } },
+          },
+          orderBy: [{ branch: { nombre: 'asc' } }, { cobrador: { nombre: 'asc' } }],
+        })
+      : Promise.resolve([]),
   ])
+
+  const branchNombre = branchRow?.nombre ?? '—'
 
   // esConcentradora respeta DOS formas: ser concentrador de la sucursal
   // propia (coord/gerente de la rama) o estar marcada como concentradora
   // en Branch.concentradorUserId de CUALQUIER sucursal (típico de
-  // MESA_CONTROL como Carol en Tenancingo II, que no tiene branchId
-  // propio porque es rol empresa). Sin este fallback, el panel no le
-  // mostraba 'Parciales por aceptar' aunque los cortes le llegaban.
-  const esConcentradoraDeOtraSucursal = concentradora?.id !== userId
-    ? await prisma.branch.findFirst({
-        where:  { companyId: companyId!, concentradorUserId: userId, activa: true },
-        select: { id: true },
-      })
-    : null
+  // MESA_CONTROL como Carol — no tiene branchId propio pero concentra
+  // Tenancingo II).
+  const esConcentradoraDeOtraSucursal =
+    concentradora?.id !== userId ? branchMarcadaComoConcentradora : null
   const esConcentradora = concentradora?.id === userId || !!esConcentradoraDeOtraSucursal
   const sinConcentradora = !concentradora && !esConcentradoraDeOtraSucursal
 
@@ -169,172 +265,54 @@ export default async function CorteDelDiaPage() {
     }
   }))
 
-  // ── Si soy concentradora/coord-sin-concentradora: parciales a consolidar ─
-  const parcialesParaMiConsolidado = (esConcentradora || sinConcentradora) && hacesCorte
-    ? await parcialesParaConsolidar(prisma, userId, fecha)
-    : []
-
-  // ── Si soy concentradora: efectivo propio no registrado esta semana
-  //    (se registra automáticamente al Iniciar Consolidado el viernes).
-  const efectivoPropioSemana = (esConcentradora || sinConcentradora) && hacesCorte
-    ? await efectivoPropioResiduoSemana(prisma, userId, fecha)
-    : { efectivo: 0, tarjeta: 0, transferencia: 0, desde: fecha }
-
-  // ── Neto Banca de la semana — fuente de verdad del consolidado.
-  //    Lo que efectivamente debe entregar a Dirección es:
-  //      Σ Cortes físico + Σ Adicional − Σ Desembolsos − Σ Retiros.
-  //    Mismo cálculo que la vista Banca.
-  const netoBanca = esConcentradora && hacesCorte
-    ? await netoBancaConcentradoraSemana(prisma, userId, fecha)
-    : null
-
-  // ── Parciales ENTREGADOS que me dirigieron (acepto como concentradora) ─
-  // No filtramos por fecha: un coord puede entregar hoy un corte de un
-  // día de operación anterior (por ejemplo, el cron le abrió ayer un
-  // parcial a las 18:00 pero recién hoy pudo entregarlo). Lo que importa
-  // para la concentradora es el estado ENTREGADO, no la fecha del día
-  // de operación.
-  const parcialesEntregadosRecibidos = hacesCorte
-    ? await prisma.corte.findMany({
-        where: {
-          receptorId: userId,
-          tipo:       'PARCIAL',
-          estado:     'ENTREGADO',
-        },
-        orderBy: { entregadoAt: 'asc' },
-        include: {
-          user: { select: { id: true, nombre: true, rol: true } },
-        },
-      })
-    : []
-
-  // ── Consolidados ENTREGADOS dirigidos a mí (confirmo como DG/DC/SA) ─
-  // Para DG/DC/SA: incluye los CONSOLIDADOS entregados a ellos (flujo
-  // normal del concentrador) Y los PARCIALES entregados directo
-  // (sucursales sin concentradorUserId, donde el coord entrega al
-  // receptor final sin pasar por un consolidado intermedio). Antes solo
-  // tipo=CONSOLIDADO, por eso los parciales directos como el de Diana
-  // Elizabeth Ayala a Ixmel quedaban en limbo sin forma de aceptarse.
-  const consolidadosPendientesConfirmar = esReceptor
-    ? await prisma.corte.findMany({
-        where: {
-          receptorId: userId,
-          companyId:  companyId!,
-          tipo:       { in: ['CONSOLIDADO', 'PARCIAL'] },
-          estado:     'ENTREGADO',
-        },
-        orderBy: { entregadoAt: 'asc' },
-        include: {
-          user:   { select: { id: true, nombre: true, rol: true } },
-          branch: { select: { id: true, nombre: true } },
-          consolidadoHijos: {
-            select: {
-              id: true, numeroCorte: true, totalAEntregar: true,
-              user: { select: { nombre: true } },
-            },
+  // ── WAVE 2: queries que dependen de esConcentradora/sinConcentradora
+  //    (derivadas de wave 1) + timeline del día que necesita la lista
+  //    de sucursales ya resuelta. Se corren en paralelo entre sí.
+  const puedeConsolidarResiduo = (esConcentradora || sinConcentradora) && hacesCorte
+  const inicioSem = inicioSemanaMk(fecha)
+  const branchIdsTimeline = sucursalIdsParaTimeline.map((b) => b.id)
+  const [
+    parcialesParaMiConsolidado,
+    efectivoPropioSemana,
+    netoBanca,
+    parcialesRecibidosSemana,
+    cortesTimeline,
+  ] = await Promise.all([
+    puedeConsolidarResiduo
+      ? parcialesParaConsolidar(prisma, userId, fecha)
+      : Promise.resolve([]),
+    puedeConsolidarResiduo
+      ? efectivoPropioResiduoSemana(prisma, userId, fecha)
+      : Promise.resolve({ efectivo: 0, tarjeta: 0, transferencia: 0, desde: fecha }),
+    esConcentradora && hacesCorte
+      ? netoBancaConcentradoraSemana(prisma, userId, fecha)
+      : Promise.resolve(null),
+    hacesCorte && (esConcentradora || sinConcentradora)
+      ? prisma.corte.findMany({
+          where: {
+            receptorId: userId,
+            tipo:       'PARCIAL',
+            estado:     'ACEPTADO',
+            fecha:      { gte: inicioSem, lte: fecha },
           },
-        },
-      })
-    : []
+          select: { fecha: true, montoAceptado: true },
+        })
+      : Promise.resolve([]),
+    branchIdsTimeline.length > 0
+      ? prisma.corte.findMany({
+          where: { branchId: { in: branchIdsTimeline }, fecha },
+          orderBy: [{ branchId: 'asc' }, { tipo: 'asc' }, { numeroCorte: 'asc' }],
+          include: {
+            user:     { select: { id: true, nombre: true, rol: true } },
+            receptor: { select: { id: true, nombre: true, rol: true } },
+            branch:   { select: { id: true, nombre: true } },
+          },
+        })
+      : Promise.resolve([]),
+  ])
 
-  // ── Histórico: cortes de los últimos 14 días (sin incluir hoy) ───
-  // Para DG/DC/SA (receptores finales con alcance empresa) mostramos
-  // los cortes de TODA la empresa — no solo donde él es dueño/receptor.
-  // Esto permite al Director de Sistemas ver los montos de ayer/antier
-  // aunque no haya participado en la cadena.
-  const haceDosSemanas = new Date(fecha.getTime() - 14 * 24 * 60 * 60 * 1000)
-  const cortesHistoricos = await prisma.corte.findMany({
-    where: {
-      companyId: companyId!,
-      fecha: { gte: haceDosSemanas, lt: fecha },
-      ...(esReceptor ? {} : { OR: [{ userId }, { receptorId: userId }] }),
-    },
-    orderBy: [{ fecha: 'desc' }, { numeroCorte: 'asc' }],
-    take: 300,
-    include: {
-      user:     { select: { id: true, nombre: true } },
-      receptor: { select: { id: true, nombre: true } },
-    },
-  })
-
-  // ── Timeline por sucursal (para DG/DC/SA ve todas; coord/conc ve la suya) ─
-  const sucursalIdsParaTimeline = esReceptor
-    ? (await prisma.branch.findMany({ where: { companyId: companyId! }, select: { id: true } })).map((b) => b.id)
-    : branchId ? [branchId] : []
-
-  const cortesTimeline = sucursalIdsParaTimeline.length > 0
-    ? await prisma.corte.findMany({
-        where: {
-          branchId: { in: sucursalIdsParaTimeline },
-          fecha,
-        },
-        orderBy: [{ branchId: 'asc' }, { tipo: 'asc' }, { numeroCorte: 'asc' }],
-        include: {
-          user:     { select: { id: true, nombre: true, rol: true } },
-          receptor: { select: { id: true, nombre: true, rol: true } },
-          branch:   { select: { id: true, nombre: true } },
-        },
-      })
-    : []
-
-  // Desglose extra del día del user actual (transferencias no verificadas
-  // + comisiones y seguros de apertura cobrados). Se muestra en el
-  // resumen del día del propio coord/concentradora como vista detallada
-  // de "qué más entró a mi caja aparte de las cuotas". No cambia la
-  // contabilidad del corte — solo visibilidad.
-  const desgloseDelDia = hacesCorte
-    ? await desgloseExtraDelDia(prisma, userId, fecha)
-    : { transferPendiente: 0, transferPendienteCount: 0, comisionApertura: 0, comisionAperturaCount: 0, seguroApertura: 0, seguroAperturaCount: 0 }
-
-  // Radar "Pendientes de corte" — solo roles del último eslabón de la
-  // cadena de cortes (DG/DC/SA). MESA_CONTROL NO lo ve: en operación
-  // no es su rol vigilar el cierre de corte, aunque tenga alcance
-  // empresa en otros reportes.
-  const puedeVerPendientesEmpresa = esReceptor
-  const pendientesCortes = puedeVerPendientesEmpresa
-    ? await cortesPendientesPorSucursal(prisma, companyId!)
-    : []
-
-  // Flag "la semana pasada no cerraste parcial" — el layout ya habrá
-  // redirigido al user aquí; mostramos banner llamativo en la vista.
-  const pend = hacesCorte
-    ? await cortePendienteDe(prisma, { id: userId, rol })
-    : null
   const semanalSinCerrar = pend?.tipo === 'SEMANAL_SIN_CERRAR'
 
-  // ── Mi cobranza semanal (sáb → hoy) para quien hace corte ────────────
-  // Lee CashRegister del user propio desde el inicio de la semana MK
-  // hasta hoy, día por día. Muestra el acumulado "en vivo" sin esperar
-  // al cierre del viernes. Para una concentradora/coord-sin-concentradora
-  // se complementa con lo que llevan RECIBIDO de otros coord en la
-  // semana (parciales ACEPTADOS cuya receptorId = userId).
-  const inicioSem = inicioSemanaMk(fecha)
-  const cashSemana = hacesCorte
-    ? await prisma.cashRegister.findMany({
-        where: {
-          cobradorId: userId,
-          fecha:      { gte: inicioSem, lte: fecha },
-        },
-        select: {
-          fecha:                true,
-          cobradoEfectivo:      true,
-          cobradoTarjeta:       true,
-          cobradoTransferencia: true,
-        },
-        orderBy: { fecha: 'asc' },
-      })
-    : []
-  const parcialesRecibidosSemana = hacesCorte && (esConcentradora || sinConcentradora)
-    ? await prisma.corte.findMany({
-        where: {
-          receptorId: userId,
-          tipo:       'PARCIAL',
-          estado:     'ACEPTADO',
-          fecha:      { gte: inicioSem, lte: fecha },
-        },
-        select: { fecha: true, montoAceptado: true },
-      })
-    : []
   const diasMap = new Map<string, { efectivo: number; tarjeta: number; transferencia: number; recibidoDeOtros: number }>()
   for (const r of cashSemana) {
     const key = r.fecha.toISOString().slice(0, 10)
@@ -358,41 +336,7 @@ export default async function CorteDelDiaPage() {
       total: v.efectivo + v.tarjeta + v.transferencia + v.recibidoDeOtros,
     }))
 
-  // ── Cortes del día — semana actual (sáb→vie), mismo cálculo que /banca ─
-  // Fuente Payments filtrados por sucursal del COBRADOR. Incluye los 7
-  // días (sáb/dom también) y el total cuadra exacto con el banner "Cortes
-  // (físico)" de /banca. Reemplaza el resumen día-por-día viejo que solo
-  // leía CashRegister propio y no cuadraba cuando había más coords.
-  const cortesSemanaDetalle = await cortesSemanaDetalleParaUser(
-    prisma,
-    { id: userId, rol, branchId, zonaBranchIds: session.user.zonaBranchIds as string[] | null | undefined },
-    companyId!,
-    fecha,
-  )
-
-  // ── Cobranza en tiempo real (DG/DC/SA + MC) ──────────────────────────
-  // Snapshot del CashRegister del día agrupado por cobrador y sucursal.
-  // Se actualiza con cada pago (upsert increment en el flujo de /api/payments
-  // y /mora/cobrar) — refleja lo cobrado AL MOMENTO, aunque todavía no se
-  // haya entregado el parcial. Útil para que Dirección vea el pulso del
-  // día sin esperar al cierre.
-  const puedeVerCobranzaVivo = esReceptor || rol === 'MESA_CONTROL'
-  const cobranzaEnVivo = puedeVerCobranzaVivo
-    ? await prisma.cashRegister.findMany({
-        where: {
-          fecha,
-          branch: { companyId: companyId! },
-        },
-        select: {
-          cobradoEfectivo:      true,
-          cobradoTarjeta:       true,
-          cobradoTransferencia: true,
-          cobrador: { select: { id: true, nombre: true, rol: true, activo: true } },
-          branch:   { select: { id: true, nombre: true } },
-        },
-        orderBy: [{ branch: { nombre: 'asc' } }, { cobrador: { nombre: 'asc' } }],
-      })
-    : []
+  // cobranzaEnVivo ya se cargó en wave 1; aquí solo lo normalizamos.
   const cobranzaEnVivoRows = cobranzaEnVivo
     .filter((r) => r.cobrador?.activo)
     .map((r) => {
@@ -442,7 +386,7 @@ export default async function CorteDelDiaPage() {
         netoBanca={netoBanca ? JSON.parse(JSON.stringify(netoBanca)) : null}
         cortesSemanaDetalle={JSON.parse(JSON.stringify(cortesSemanaDetalle))}
       />
-      {puedeVerPendientesEmpresa && (
+      {esReceptor && (
         <div className="px-6 pb-6">
           <PendientesCortesSection sucursales={JSON.parse(JSON.stringify(pendientesCortes))} />
         </div>

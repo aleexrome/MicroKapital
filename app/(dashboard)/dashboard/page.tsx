@@ -205,44 +205,12 @@ export default async function DashboardPage({
   const countMorasCobradas    = morasCobradas?._count._all ?? 0
   const countMorasPendientes  = morasPendientes?._count._all ?? 0
 
-  // ── Role-specific extra data ──────────────────────────────────────────────────
+  // ── Role-specific extra data + chart data en paralelo ──────────────
+  // Antes esto se ejecutaba en 4 awaits en serie después del primer
+  // Promise.all. Los juntamos todos — cada uno es independiente y
+  // paralelizar colapsa el tiempo total al query más lento.
 
-  // All branches for SUPER_ADMIN selector
-  const allBranches = rol === 'SUPER_ADMIN'
-    ? await prisma.branch.findMany({
-        where: { companyId: companyId!, activa: true },
-        select: { id: true, nombre: true },
-        orderBy: { nombre: 'asc' },
-      })
-    : []
-
-  // Directors + SUPER_ADMIN: per-branch breakdown
   const showBranchBreakdown = isDirector || rol === 'SUPER_ADMIN'
-  const branchBreakdown = showBranchBreakdown
-    ? await prisma.branch.findMany({
-        where: {
-          companyId: companyId!,
-          activa: true,
-          ...(isDirector && userBranchId ? { id: userBranchId } : {}),
-          ...(rol === 'SUPER_ADMIN' && superAdminBranchFilter ? { id: superAdminBranchFilter } : {}),
-        },
-        select: {
-          id: true,
-          nombre: true,
-          _count: { select: { loans: { where: { estado: 'ACTIVE' } } } },
-          loans: {
-            where: { estado: 'ACTIVE' },
-            select: { capital: true },
-          },
-        },
-        orderBy: { nombre: 'asc' },
-      })
-    : []
-
-  // Gerente / Gerente Zonal: per-coordinator breakdown en su(s) sucursal(es).
-  // Mismo fallback zonaBranchIds → branchId: si el JWT trae zonaBranchIds
-  // vacío (Prisma a veces no hidrata el Json? como array nativo), caemos a
-  // branchId individual. Si ambos vacíos, no listamos coordinadores.
   const gerenteBranchIds =
     rol === 'GERENTE_ZONAL' || rol === 'GERENTE'
       ? session.user.zonaBranchIds?.length
@@ -251,32 +219,61 @@ export default async function DashboardPage({
           ? [userBranchId]
           : []
       : []
-  const coordinadorBreakdown = isGerente && gerenteBranchIds.length > 0
-    ? await prisma.user.findMany({
-        where: {
-          companyId: companyId!,
-          rol: { in: ['COORDINADOR' as UserRole, 'COBRADOR' as UserRole] },
-          activo: true,
-          branchId: { in: gerenteBranchIds },
-        },
-        select: {
-          id: true,
-          nombre: true,
-          loansCobrador: {
-            where: { estado: 'ACTIVE' },
-            select: { capital: true },
-          },
-        },
-        orderBy: { nombre: 'asc' },
-      })
-    : []
 
-  // ── Chart data ───────────────────────────────────────────────────────────────
   const endOfMonth = new Date(today)
   endOfMonth.setUTCDate(1)
   endOfMonth.setUTCMonth(endOfMonth.getUTCMonth() + 1)
 
-  const [loanStatusDist, loanTypeDist, schedPagados, schedVencidos, schedPorCobrar] = await Promise.all([
+  const [
+    allBranches,
+    branchBreakdown,
+    coordinadorBreakdown,
+    loanStatusDist,
+    loanTypeDist,
+    schedPagados,
+    schedVencidos,
+    schedPorCobrar,
+  ] = await Promise.all([
+    rol === 'SUPER_ADMIN'
+      ? prisma.branch.findMany({
+          where: { companyId: companyId!, activa: true },
+          select: { id: true, nombre: true },
+          orderBy: { nombre: 'asc' },
+        })
+      : Promise.resolve([]),
+    showBranchBreakdown
+      ? prisma.branch.findMany({
+          where: {
+            companyId: companyId!,
+            activa: true,
+            ...(isDirector && userBranchId ? { id: userBranchId } : {}),
+            ...(rol === 'SUPER_ADMIN' && superAdminBranchFilter ? { id: superAdminBranchFilter } : {}),
+          },
+          select: {
+            id: true,
+            nombre: true,
+            _count: { select: { loans: { where: { estado: 'ACTIVE' } } } },
+            loans: { where: { estado: 'ACTIVE' }, select: { capital: true } },
+          },
+          orderBy: { nombre: 'asc' },
+        })
+      : Promise.resolve([]),
+    isGerente && gerenteBranchIds.length > 0
+      ? prisma.user.findMany({
+          where: {
+            companyId: companyId!,
+            rol: { in: ['COORDINADOR' as UserRole, 'COBRADOR' as UserRole] },
+            activo: true,
+            branchId: { in: gerenteBranchIds },
+          },
+          select: {
+            id: true,
+            nombre: true,
+            loansCobrador: { where: { estado: 'ACTIVE' }, select: { capital: true } },
+          },
+          orderBy: { nombre: 'asc' },
+        })
+      : Promise.resolve([]),
     // Donut 1: loan distribution by estado
     prisma.loan.groupBy({
       by: ['estado'],
@@ -324,37 +321,32 @@ export default async function DashboardPage({
     count:   b._count.loans,
   }))
 
-  // Recent loans (scoped)
-  const recientes = await prisma.loan.findMany({
-    where: loanScope,
-    orderBy: { createdAt: 'desc' },
-    take: 6,
-    select: {
-      id: true,
-      estado: true,
-      capital: true,
-      createdAt: true,
-      client: { select: { nombreCompleto: true } },
-      cobrador: { select: { nombre: true } },
-    },
-  })
-
-  // Anti-fraude: si la cobradora tiene préstamos > 72h en limbo, mostrar
-  // banner rojo arriba del dashboard. Solo aplica a roles que crean
-  // solicitudes (COORDINADOR/GERENTE/GERENTE_ZONAL — los DG/DC no se
-  // bloquean a sí mismos por esta vía).
-  const limboStatus = (rol === 'COORDINADOR' || rol === 'GERENTE' || rol === 'GERENTE_ZONAL')
-    ? await tienePrestamosEnLimbo72h(userId, prisma)
-    : { bloqueado: false, prestamosEnLimbo: [] }
-
-  // Widgets de supervisión para DG/DC: vista agregada de préstamos en
-  // limbo, cobradoras bloqueadas y solicitudes de cancelación pendientes.
-  const limboDashboard = (isDirector || rol === 'SUPER_ADMIN') && companyId
-    ? await getLimboData(prisma, companyId)
-    : null
-  const solicitudesPendientes = (isDirector || rol === 'SUPER_ADMIN') && companyId
-    ? await getSolicitudesCancelacionPendientes(prisma, companyId)
-    : []
+  // Wave final: últimos loans + estado limbo + widgets de supervisión.
+  // Todo independiente → en paralelo.
+  const [recientes, limboStatus, limboDashboard, solicitudesPendientes] = await Promise.all([
+    prisma.loan.findMany({
+      where: loanScope,
+      orderBy: { createdAt: 'desc' },
+      take: 6,
+      select: {
+        id: true,
+        estado: true,
+        capital: true,
+        createdAt: true,
+        client: { select: { nombreCompleto: true } },
+        cobrador: { select: { nombre: true } },
+      },
+    }),
+    (rol === 'COORDINADOR' || rol === 'GERENTE' || rol === 'GERENTE_ZONAL')
+      ? tienePrestamosEnLimbo72h(userId, prisma)
+      : Promise.resolve({ bloqueado: false, prestamosEnLimbo: [] }),
+    (isDirector || rol === 'SUPER_ADMIN') && companyId
+      ? getLimboData(prisma, companyId)
+      : Promise.resolve(null),
+    (isDirector || rol === 'SUPER_ADMIN') && companyId
+      ? getSolicitudesCancelacionPendientes(prisma, companyId)
+      : Promise.resolve([]),
+  ])
   const solicitudesParaWidget: SolicitudPendiente[] = solicitudesPendientes.map((s) => ({
     id: s.id,
     loanId: s.loanId,

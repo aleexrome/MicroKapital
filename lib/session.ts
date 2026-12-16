@@ -1,5 +1,4 @@
-'use server'
-
+import { cache } from 'react'
 import { cookies } from 'next/headers'
 import { decode } from 'next-auth/jwt'
 import { prisma } from '@/lib/prisma'
@@ -28,7 +27,14 @@ export interface AppSession {
   user: SessionUser
 }
 
-export async function getSession(): Promise<AppSession | null> {
+// Dedupe por request: cualquier server component / helper que llame
+// getSession() en el mismo render comparte el resultado y evita hits
+// repetidos a la BD. Antes el layout y el page de cada ruta hacían
+// cada uno un findUnique(User) idéntico — 2 queries en serie por
+// pgbouncer connection_limit. Con React.cache es 1 sola.
+export const getSession = cache(_getSession)
+
+async function _getSession(): Promise<AppSession | null> {
   try {
     const cookieStore = cookies()
     let tokenValue: string | undefined

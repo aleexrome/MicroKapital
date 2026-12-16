@@ -61,29 +61,51 @@ export default async function PrestamoDetallePage({ params }: { params: { id: st
     if (zoneIds?.length) loanWhere.branchId = { in: zoneIds }
   }
 
-  // Leer permisoAplicarPagos directo de BD — evita problemas de caché en el JWT
-  const userPermisos = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { permisoAplicarPagos: true },
-  })
-
-  const loan = await prisma.loan.findFirst({
-    where: loanWhere,
-    include: {
-      client: { select: { id: true, nombreCompleto: true, telefono: true, score: true } },
-      cobrador: { select: { nombre: true } },
-      aprobadoPor: { select: { nombre: true } },
-      loanOriginal: { select: { id: true, loanGroupId: true } },
-      schedule: { orderBy: { numeroPago: 'asc' } },
-      moraCobros: {
-        orderBy: { createdAt: 'desc' },
-        include: {
-          schedule: { select: { numeroPago: true, fechaVencimiento: true } },
-          cobrador: { select: { nombre: true } },
+  // ── WAVE 1 — queries independientes en paralelo ────────────────────
+  // userPermisos + loan + contrato dependen todas solo de userId/params.
+  // Antes se corrían en 3 awaits secuenciales (~150-300ms). En paralelo
+  // colapsa al tiempo del más lento (el loan con sus includes).
+  const [userPermisos, loan, contratoRow] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { permisoAplicarPagos: true },
+    }),
+    prisma.loan.findFirst({
+      where: loanWhere,
+      include: {
+        client: { select: { id: true, nombreCompleto: true, telefono: true, score: true } },
+        cobrador: { select: { nombre: true } },
+        aprobadoPor: { select: { nombre: true } },
+        loanOriginal: { select: { id: true, loanGroupId: true } },
+        schedule: { orderBy: { numeroPago: 'asc' } },
+        moraCobros: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            schedule: { select: { numeroPago: true, fechaVencimiento: true } },
+            cobrador: { select: { nombre: true } },
+          },
         },
       },
-    },
-  })
+    }),
+    // Contract puede estar por loanId directo o por ContractGroupMember
+    // (caso integrantes de solidario). El `OR` cubre ambos sin necesidad
+    // de conocer el loan.id — el `loan.id` del param es el mismo.
+    prisma.contract.findFirst({
+      where: {
+        companyId: companyId!,
+        OR: [
+          { loanId: params.id },
+          { groupMembers: { some: { loanId: params.id } } },
+        ],
+      },
+      select: {
+        id: true,
+        numeroContrato: true,
+        pdfGeneradoUrl: true,
+        loanDocumentFirmadoId: true,
+      },
+    }),
+  ])
 
   // Para DG y SUPER_ADMIN: construir mapa de quién y cuándo cobró/aplicó cada pago
   type PaymentInfo = { quien: string; rol: string; cuando: string }
@@ -96,26 +118,6 @@ export default async function PrestamoDetallePage({ params }: { params: { id: st
   type ChecklistItem = { id: string; label: string; checked: boolean }
 
   if (!loan) notFound()
-
-  // ── Contrato del préstamo (Fase 5 — módulo de contratos) ──────────────────
-  // Busca el Contract por `loanId` directo (caso individual/ágil o coordinadora
-  // del solidario) o vía ContractGroupMember para integrantes del solidario.
-  // Cargamos también la URL del LoanDocument firmado para mostrar el "Ver firmado".
-  const contratoRow = await prisma.contract.findFirst({
-    where: {
-      companyId: companyId!,
-      OR: [
-        { loanId: loan.id },
-        { groupMembers: { some: { loanId: loan.id } } },
-      ],
-    },
-    select: {
-      id: true,
-      numeroContrato: true,
-      pdfGeneradoUrl: true,
-      loanDocumentFirmadoId: true,
-    },
-  })
 
   let contratoFirmadoUrl: string | null = null
   if (contratoRow?.loanDocumentFirmadoId) {

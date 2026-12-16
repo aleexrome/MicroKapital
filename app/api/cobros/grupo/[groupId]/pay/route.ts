@@ -97,6 +97,10 @@ export async function POST(
   }
 
   // ── Cargar préstamos activos del grupo dentro del alcance ─────────────────
+  // Traemos TODAS las cuotas no cerradas + sus Payments pendientes
+  // (TRANSFER no verificada) para poder saltar las cuotas que ya están
+  // cubiertas por una transfer esperando verificación. Sin este filtro
+  // el coord vuelve a entrar al grupo y captura sobre la misma cuota.
   const loans = await prisma.loan.findMany({
     where: {
       loanGroupId: params.groupId,
@@ -111,7 +115,22 @@ export async function POST(
       schedule: {
         where: { estado: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] } },
         orderBy: { numeroPago: 'asc' },
-        take: 1,
+        select: {
+          id:              true,
+          numeroPago:      true,
+          estado:          true,
+          fechaVencimiento: true,
+          montoEsperado:   true,
+          montoPagado:     true,
+          payments: {
+            where: {
+              canceledAt:          null,
+              metodoPago:          'TRANSFER',
+              statusTransferencia: 'PENDIENTE',
+            },
+            select: { monto: true },
+          },
+        },
       },
     },
   })
@@ -121,7 +140,22 @@ export async function POST(
     return NextResponse.json({ error: 'No autorizado para cobrar este grupo' }, { status: 403 })
   }
 
-  const loansPagables = loansAutorizados.filter((l) => l.schedule.length > 0)
+  // Para cada loan, escogemos la primera cuota NO cubierta — salta las
+  // cuotas cuyo restante (montoEsperado − montoPagado − transfers
+  // PENDIENTES) sea ≤ 0. Normalizamos cada loan con `_sched` = la cuota
+  // escogida + `_restante` = lo que falta por cobrar de ella.
+  const loansPagables = loansAutorizados
+    .map((l) => {
+      const sched = l.schedule.find((s) => {
+        const pend = s.payments.reduce((sum, p) => sum + Number(p.monto), 0)
+        return Number(s.montoEsperado) - Number(s.montoPagado) - pend > 0.009
+      })
+      if (!sched) return null
+      const pendTransfer = sched.payments.reduce((sum, p) => sum + Number(p.monto), 0)
+      const restante = Number(sched.montoEsperado) - Number(sched.montoPagado) - pendTransfer
+      return { ...l, _sched: sched, _restante: restante }
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
   if (loansPagables.length === 0) {
     return NextResponse.json({ error: 'El grupo no tiene pagos pendientes' }, { status: 400 })
   }
@@ -133,7 +167,7 @@ export async function POST(
   // intentando recobrar) — rechazamos.
   if (typeof data.numeroPago === 'number') {
     // Cuota pendiente más temprana de cualquier integrante del grupo
-    const nextNumeroPago = Math.min(...loansPagables.map((l) => l.schedule[0]!.numeroPago))
+    const nextNumeroPago = Math.min(...loansPagables.map((l) => l._sched.numeroPago))
     if (nextNumeroPago !== data.numeroPago) {
       return NextResponse.json(
         {
@@ -153,13 +187,13 @@ export async function POST(
   // (vencidas) sí se permiten. DG/SUPER_ADMIN omiten esta regla.
   if (rol !== 'DIRECTOR_GENERAL' && rol !== 'SUPER_ADMIN') {
     const finSemana = getFriday(getSaturday(new Date()))
-    const cuotaFutura = loansPagables.find((l) => new Date(l.schedule[0]!.fechaVencimiento) > finSemana)
+    const cuotaFutura = loansPagables.find((l) => new Date(l._sched.fechaVencimiento) > finSemana)
     if (cuotaFutura) {
       return NextResponse.json(
         {
           error: 'PAGO_CUOTA_FUTURA',
-          message: `La próxima cuota del grupo vence en una semana futura (${new Date(cuotaFutura.schedule[0]!.fechaVencimiento).toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit' })}). Sólo se pueden capturar cobros de esta semana o atrasados. Verifica que no sea cobro duplicado.`,
-          fechaVencimiento: cuotaFutura.schedule[0]!.fechaVencimiento,
+          message: `La próxima cuota del grupo vence en una semana futura (${new Date(cuotaFutura._sched.fechaVencimiento).toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit' })}). Sólo se pueden capturar cobros de esta semana o atrasados. Verifica que no sea cobro duplicado.`,
+          fechaVencimiento: cuotaFutura._sched.fechaVencimiento,
         },
         { status: 400 }
       )
@@ -167,7 +201,9 @@ export async function POST(
   }
 
   // ── Validar breakdown de efectivo ─────────────────────────────────────────
-  const totalEsperado = loansPagables.reduce((s, l) => s + Number(l.schedule[0]!.montoEsperado), 0)
+  // Total esperado = suma de los restantes reales, no del montoEsperado
+  // completo — esto se compara contra el breakdown de efectivo recibido.
+  const totalEsperado = loansPagables.reduce((s, l) => s + l._restante, 0)
   if (data.metodoPago === 'CASH' && data.cashBreakdown.length > 0) {
     const totalBreakdown = data.cashBreakdown.reduce((s, b) => s + b.subtotal, 0)
     if (totalBreakdown < totalEsperado) {
@@ -263,8 +299,12 @@ export async function POST(
 
     for (let i = 0; i < loansPagables.length; i++) {
       const loan = loansPagables[i]!
-      const sched = loan.schedule[0]!
-      const montoBase = Number(sched.montoEsperado)
+      const sched = loan._sched
+      // Usar el restante real (descontando lo que ya tiene pagado + lo
+      // que está en transfer PENDIENTE), nunca el montoEsperado completo.
+      // Si una cuota ya trae un abono parcial o una transfer en
+      // verificación, capturar el total duplica contabilidad.
+      const montoBase = loan._restante
 
       // 1. Crear Payment.
       //    TRANSFER → statusTransferencia=PENDIENTE; el resto del flujo

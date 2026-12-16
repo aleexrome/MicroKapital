@@ -39,7 +39,13 @@ export async function GET(
 
   if (!grupo) return NextResponse.json({ error: 'Grupo no encontrado' }, { status: 404 })
 
-  // Préstamos activos del grupo dentro del alcance del usuario
+  // Préstamos activos del grupo dentro del alcance del usuario.
+  // Trae TODAS las cuotas no cerradas + sus Payments vivos. En código
+  // escogemos la primera cuota que NO esté cubierta por transferencias
+  // PENDIENTES — antes devolvíamos siempre la primera PENDING, y como
+  // una transfer no verificada no actualiza `schedule.estado` ni
+  // `montoPagado`, el coord volvía a capturar sobre la misma cuota
+  // y se apilaban transfers PENDIENTES duplicadas.
   const loans = await prisma.loan.findMany({
     where: {
       loanGroupId: params.groupId,
@@ -50,16 +56,36 @@ export async function GET(
       schedule: {
         where: { estado: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] } },
         orderBy: { numeroPago: 'asc' },
-        take: 1,
+        select: {
+          id:               true,
+          numeroPago:       true,
+          estado:           true,
+          montoEsperado:    true,
+          montoPagado:      true,
+          payments: {
+            where: {
+              canceledAt: null,
+              metodoPago: 'TRANSFER',
+              statusTransferencia: 'PENDIENTE',
+            },
+            select: { monto: true },
+          },
+        },
       },
     },
     orderBy: { createdAt: 'asc' },
   })
 
   const data = loans
-    .filter((l) => l.schedule.length > 0)
     .map((l) => {
-      const sched = l.schedule[0]!
+      // Primera cuota no cerrada que todavía necesita dinero (después de
+      // restar lo ya abonado + lo que está en transfer PENDIENTE).
+      const sched = l.schedule.find((s) => {
+        const pendTransfer = s.payments.reduce((sum, p) => sum + Number(p.monto), 0)
+        const restante = Number(s.montoEsperado) - Number(s.montoPagado) - pendTransfer
+        return restante > 0.009
+      })
+      if (!sched) return null
       return {
         scheduleId:   sched.id,
         loanId:       l.id,
@@ -67,10 +93,12 @@ export async function GET(
         clientNombre: l.client.nombreCompleto,
         numeroPago:   sched.numeroPago,
         totalPagos:   l.plazo,
-        monto:        Number(sched.montoEsperado),
+        monto:        Number(sched.montoEsperado) - Number(sched.montoPagado)
+                    - sched.payments.reduce((sum, p) => sum + Number(p.monto), 0),
         estadoActual: sched.estado,
       }
     })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
 
   return NextResponse.json({ data, grupoNombre: grupo.nombre })
 }

@@ -8,6 +8,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
+import { cloudinaryVideoUrl } from '@/lib/cloudinary-video'
 import { Label } from '@/components/ui/label'
 import { formatMoney } from '@/lib/utils'
 import {
@@ -409,7 +410,7 @@ export function DesembolsosVideoList({ rows, rol }: Props) {
                       )}
                       {r.videoUrl && (
                         <video
-                          src={r.videoUrl}
+                          src={cloudinaryVideoUrl(r.videoUrl)}
                           controls
                           playsInline
                           className="w-full max-h-72 rounded-lg bg-black"

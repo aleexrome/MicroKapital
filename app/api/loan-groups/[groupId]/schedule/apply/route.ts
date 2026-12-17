@@ -55,6 +55,16 @@ export async function POST(
           cobradorId: true,
         },
       },
+      // Transferencias PENDIENTES sobre la cuota — se descuentan para
+      // no aplicar encima de un cobro que ya está esperando verificación.
+      payments: {
+        where: {
+          canceledAt: null,
+          metodoPago: 'TRANSFER',
+          statusTransferencia: 'PENDIENTE',
+        },
+        select: { monto: true },
+      },
     },
   })
 
@@ -65,19 +75,32 @@ export async function POST(
     )
   }
 
+  // Filtrar las cuotas ya cubiertas por transfers PENDIENTES — así el
+  // apply grupal no mete pagos sobre cuotas que están en espera.
+  const schedulesConFaltante = schedules.filter((s) => {
+    const pend = s.payments.reduce((sum, p) => sum + Number(p.monto), 0)
+    return Number(s.montoEsperado) - Number(s.montoPagado) - pend > 0.009
+  })
+  if (schedulesConFaltante.length === 0) {
+    return NextResponse.json(
+      { error: 'CUOTA_YA_CUBIERTA', message: 'Todas las cuotas de este número ya están cubiertas por pagos o transferencias en verificación.' },
+      { status: 400 }
+    )
+  }
+
   const now = new Date()
   const fechaCaja = todayMx()
 
   const esTransferencia = metodoPago === 'TRANSFER'
 
   await prisma.$transaction(async (tx) => {
-    for (const schedule of schedules) {
-      // Solo el faltante — si la cuota ya traía abono parcial, aplicar el
-      // montoEsperado completo duplica en caja/banca la parte ya capturada
-      // por el cobrador.
+    for (const schedule of schedulesConFaltante) {
+      // Solo el faltante real (descontando abonos previos + transfers
+      // PENDIENTES). Aplicar montoEsperado completo duplica caja/banca.
       const montoEsperadoNum = Number(schedule.montoEsperado)
       const montoPagadoPrev  = Number(schedule.montoPagado ?? 0)
-      const monto = Math.max(0, montoEsperadoNum - montoPagadoPrev)
+      const pendTransfer     = schedule.payments.reduce((sum, p) => sum + Number(p.monto), 0)
+      const monto = Math.max(0, montoEsperadoNum - montoPagadoPrev - pendTransfer)
 
       // /apply lo usa DG/DC/SA o un usuario con permisoAplicarPagos
       // (Cristina). Todos son autoridad para validar transferencias —
@@ -151,7 +174,7 @@ export async function POST(
   // scheduleId en AuditLog, no por groupId). Awaited para que no se
   // pierda en Vercel serverless.
   await Promise.all(
-    schedules.map((s) =>
+    schedulesConFaltante.map((s) =>
       createAuditLogAsync({
         userId,
         accion: 'DG_APPLY_PAYMENT_GRUPO',
@@ -176,14 +199,14 @@ export async function POST(
     registroId: params.groupId,
     valoresNuevos: {
       numeroPago,
-      schedulesAplicados: schedules.length,
+      schedulesAplicados: schedulesConFaltante.length,
       metodoPago,
       ...(esTransferencia ? { statusTransferencia: 'VERIFICADO' } : {}),
     },
   })
 
   return NextResponse.json({
-    message: `Pago ${numeroPago} aplicado a ${schedules.length} integrante(s)`,
-    aplicados: schedules.length,
+    message: `Pago ${numeroPago} aplicado a ${schedulesConFaltante.length} integrante(s)`,
+    aplicados: schedulesConFaltante.length,
   })
 }

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useToast } from '@/components/ui/use-toast'
+import { cloudinaryVideoUrl } from '@/lib/cloudinary-video'
 import {
   Video, Loader2, MapPin, CheckCircle, AlertTriangle, RefreshCw, X,
   Play, Square, PlayCircle, Info, SwitchCamera, Users, ExternalLink,
@@ -159,7 +160,7 @@ export function DisbursementVideo({
         </CardHeader>
         <CardContent className="space-y-3">
           <video
-            src={videoUrl}
+            src={cloudinaryVideoUrl(videoUrl)}
             controls
             playsInline
             className="w-full rounded-lg bg-black max-h-96"
@@ -243,7 +244,7 @@ export function DisbursementVideo({
         <CardContent className="space-y-3">
           {cVideo ? (
             <>
-              <video src={cVideo} controls playsInline className="w-full rounded-lg bg-black max-h-96" />
+              <video src={cloudinaryVideoUrl(cVideo)} controls playsInline className="w-full rounded-lg bg-black max-h-96" />
               <div className="text-xs text-muted-foreground flex items-center gap-4 flex-wrap">
                 {cVideoAt && <span>Grabado: {new Date(cVideoAt).toLocaleString('es-MX')}</span>}
                 <span>

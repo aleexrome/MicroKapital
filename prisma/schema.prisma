@@ -126,23 +126,24 @@ model Company {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  license       License?
-  branches      Branch[]
-  users         User[]
-  clients       Client[]
-  loans         Loan[]
-  tickets       Ticket[]
-  notifications Notification[]
-  settings      CompanySetting[]
-  bankAccounts  CompanyBankAccount[]
-  arqueos       Arqueo[]
-  goals         Goal[]
-  employees     EmployeeRecord[]
-  extraFunds    BranchExtraFund[]
-  withdrawals   BranchWithdrawal[]
-  moraCobros    MoraCobro[]
+  license                License?
+  branches               Branch[]
+  users                  User[]
+  clients                Client[]
+  loans                  Loan[]
+  tickets                Ticket[]
+  notifications          Notification[]
+  settings               CompanySetting[]
+  bankAccounts           CompanyBankAccount[]
+  arqueos                Arqueo[]
+  goals                  Goal[]
+  employees              EmployeeRecord[]
+  extraFunds             BranchExtraFund[]
+  withdrawals            BranchWithdrawal[]
+  moraCobros             MoraCobro[]
   nominaEsquemaOverrides NominaEsquemaOverride[]
   metricSnapshots        MetricSnapshot[]
+  checadas               Checada[]
 }
 
 /// Fotografía horaria del estado de cobranza de la empresa para el
@@ -184,20 +185,20 @@ model License {
 }
 
 model Branch {
-  id        String   @id @default(uuid())
-  companyId String
-  company   Company  @relation(fields: [companyId], references: [id])
-  nombre    String
-  direccion String?
-  telefono  String?
-  activa    Boolean  @default(true)
-  createdAt DateTime @default(now())
+  id                       String   @id @default(uuid())
+  companyId                String
+  company                  Company  @relation(fields: [companyId], references: [id])
+  nombre                   String
+  direccion                String?
+  telefono                 String?
+  activa                   Boolean  @default(true)
+  createdAt                DateTime @default(now())
   // Cuando es true, las transferencias que caen en esta sucursal SOLO
   // pueden ser verificadas por DG, DC, MC o SUPER_ADMIN. El GZ de la
   // zona queda excluido. Nace del ajuste de Dirección: Veracruz,
   // Minatitlán y Martínez de la Torre las verifica Stephanie o Carol,
   // no los gerentes locales.
-  verificacionCentralizada Boolean @default(false)
+  verificacionCentralizada Boolean  @default(false)
 
   // Concentrador local del corte del día (quien recibe de los coords
   // de esta sucursal y a su vez entrega a DG o DC). Null = los coords
@@ -218,10 +219,10 @@ model Branch {
   extraFunds    BranchExtraFund[]
   withdrawals   BranchWithdrawal[]
   moraCobros    MoraCobro[]
-  bancaViewers  User[]             @relation("BancaViewers")
+  bancaViewers  User[]              @relation("BancaViewers")
   bankAccounts  BankAccountBranch[]
   arqueos       Arqueo[]
-  cortes        Corte[]            @relation("CortesEnBranch")
+  cortes        Corte[]             @relation("CortesEnBranch")
 }
 
 // Aporte adicional que Dirección envía a una sucursal fuera del ciclo
@@ -229,22 +230,22 @@ model Branch {
 // "Neto para banca" — refleja movimientos de tesorería tipo "DG mandó
 // $50k extra a Toluca esta semana".
 model BranchExtraFund {
-  id          String   @id @default(uuid())
-  companyId   String
-  company     Company  @relation(fields: [companyId], references: [id])
-  branchId    String
-  branch      Branch   @relation(fields: [branchId], references: [id])
-  fecha       DateTime @db.Date
-  monto       Decimal  @db.Decimal(12, 2)
-  concepto    String?
+  id           String   @id @default(uuid())
+  companyId    String
+  company      Company  @relation(fields: [companyId], references: [id])
+  branchId     String
+  branch       Branch   @relation(fields: [branchId], references: [id])
+  fecha        DateTime @db.Date
+  monto        Decimal  @db.Decimal(12, 2)
+  concepto     String?
   // Tag opcional de sub-sucursal virtual (solo en /banca). Permite que
   // sucursales como Toluca se vean partidas en "Toluca I" / "Toluca II"
   // sin partir la sucursal real. Si null, el movimiento se asigna a la
   // sub-sucursal default definida en lib/banca/virtual-branches.ts.
   subBranchTag String?
-  createdById String
-  createdBy   User     @relation("BranchExtraFundsCreated", fields: [createdById], references: [id])
-  createdAt   DateTime @default(now())
+  createdById  String
+  createdBy    User     @relation("BranchExtraFundsCreated", fields: [createdById], references: [id])
+  createdAt    DateTime @default(now())
 
   @@index([branchId, fecha])
   @@index([companyId, fecha])
@@ -255,58 +256,58 @@ model BranchExtraFund {
 // banca" — refleja movimientos tipo "DG retiró $30k de Toluca para
 // llevar a otra sucursal / gastos operativos".
 model BranchWithdrawal {
-  id          String   @id @default(uuid())
-  companyId   String
-  company     Company  @relation(fields: [companyId], references: [id])
-  branchId    String
-  branch      Branch   @relation(fields: [branchId], references: [id])
-  fecha       DateTime @db.Date
-  monto       Decimal  @db.Decimal(12, 2)
-  concepto    String?
+  id           String   @id @default(uuid())
+  companyId    String
+  company      Company  @relation(fields: [companyId], references: [id])
+  branchId     String
+  branch       Branch   @relation(fields: [branchId], references: [id])
+  fecha        DateTime @db.Date
+  monto        Decimal  @db.Decimal(12, 2)
+  concepto     String?
   // Tag opcional de sub-sucursal virtual — ver BranchExtraFund.subBranchTag.
   subBranchTag String?
-  createdById String
-  createdBy   User     @relation("BranchWithdrawalsCreated", fields: [createdById], references: [id])
-  createdAt   DateTime @default(now())
+  createdById  String
+  createdBy    User     @relation("BranchWithdrawalsCreated", fields: [createdById], references: [id])
+  createdAt    DateTime @default(now())
 
   @@index([branchId, fecha])
   @@index([companyId, fecha])
 }
 
 model User {
-  id           String    @id @default(uuid())
-  companyId    String
-  company      Company   @relation(fields: [companyId], references: [id])
-  branchId     String?
-  branch       Branch?   @relation(fields: [branchId], references: [id])
-  rol          UserRole
-  nombre       String
-  email        String
-  passwordHash String
-  telefono     String?
-  activo       Boolean   @default(true)
-  ultimoAcceso DateTime?
+  id            String    @id @default(uuid())
+  companyId     String
+  company       Company   @relation(fields: [companyId], references: [id])
+  branchId      String?
+  branch        Branch?   @relation(fields: [branchId], references: [id])
+  rol           UserRole
+  nombre        String
+  email         String
+  passwordHash  String
+  telefono      String?
+  activo        Boolean   @default(true)
+  ultimoAcceso  DateTime?
   // Foto de perfil (circular, se recorta a cuadrado en el frontend
   // antes de subir a Cloudinary). Null = sin foto, se muestran
   // iniciales en el UI con getIniciales().
   fotoPerfilUrl String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   // Jerarquía: COORDINADOR apunta a su GERENTE_ZONAL
-  gerenteId           String?
-  gerente             User?   @relation("GerenteCoordinadores", fields: [gerenteId], references: [id])
-  coordinadores       User[]  @relation("GerenteCoordinadores")
+  gerenteId                         String?
+  gerente                           User?   @relation("GerenteCoordinadores", fields: [gerenteId], references: [id])
+  coordinadores                     User[]  @relation("GerenteCoordinadores")
   // GERENTE_ZONAL: lista de IDs de sucursales de su zona (JSON array de strings)
-  zonaBranchIds       Json?
+  zonaBranchIds                     Json?
   // Permiso especial: puede aplicar / deshacer pagos en su sucursal (sin ser DG/SA)
-  permisoAplicarPagos Boolean @default(false)
+  permisoAplicarPagos               Boolean @default(false)
   // Acceso de solo lectura a /banca filtrado a UNA sucursal específica.
   // Se usa para dar a coordinadores / gerentes zonales visibilidad de
   // la banca de su sucursal sin permitirles crear adicionales / retiros.
   // null = sin acceso (default).
-  bancaViewerBranchId String?
-  bancaViewerBranch   Branch? @relation("BancaViewers", fields: [bancaViewerBranchId], references: [id])
+  bancaViewerBranchId               String?
+  bancaViewerBranch                 Branch? @relation("BancaViewers", fields: [bancaViewerBranchId], references: [id])
   // Override por usuario: sucursales donde puede verificar transferencias
   // ADEMAS de las que le da su rol / zona. Es una lista JSON de branchIds.
   // Ejemplo: Edgar (GZ Veracruz) valida Veracruz Central aunque este
@@ -347,6 +348,7 @@ model User {
   withdrawalsCreated          BranchWithdrawal[]          @relation("BranchWithdrawalsCreated")
   morasGeneradas              MoraCobro[]                 @relation("MorasGeneradas")
   nominaEsquemaOverrides      NominaEsquemaOverride[]     @relation("NominaEsquemaOverrides")
+  checadas                    Checada[]
 
   @@unique([companyId, email])
 }
@@ -457,73 +459,73 @@ model LoanGroup {
 }
 
 model Loan {
-  id                     String         @id @default(uuid())
-  companyId              String
-  company                Company        @relation(fields: [companyId], references: [id])
-  branchId               String
-  branch                 Branch         @relation(fields: [branchId], references: [id])
-  cobradorId             String
-  cobrador               User           @relation("CobradoresLoans", fields: [cobradorId], references: [id])
-  clientId               String
-  client                 Client         @relation(fields: [clientId], references: [id])
-  loanGroupId            String?
-  loanGroup              LoanGroup?     @relation(fields: [loanGroupId], references: [id])
-  tipo                   LoanType
-  estado                 LoanStatus     @default(PENDING_APPROVAL)
+  id                         String         @id @default(uuid())
+  companyId                  String
+  company                    Company        @relation(fields: [companyId], references: [id])
+  branchId                   String
+  branch                     Branch         @relation(fields: [branchId], references: [id])
+  cobradorId                 String
+  cobrador                   User           @relation("CobradoresLoans", fields: [cobradorId], references: [id])
+  clientId                   String
+  client                     Client         @relation(fields: [clientId], references: [id])
+  loanGroupId                String?
+  loanGroup                  LoanGroup?     @relation(fields: [loanGroupId], references: [id])
+  tipo                       LoanType
+  estado                     LoanStatus     @default(PENDING_APPROVAL)
   // Montos
-  capital                Decimal        @db.Decimal(12, 2)
-  comision               Decimal        @default(0) @db.Decimal(12, 2)
-  montoReal              Decimal        @db.Decimal(12, 2)
-  tasaInteres            Decimal        @db.Decimal(6, 4)
-  interes                Decimal        @db.Decimal(12, 2)
-  totalPago              Decimal        @db.Decimal(12, 2)
-  pagoSemanal            Decimal?       @db.Decimal(12, 2)
-  pagoDiario             Decimal?       @db.Decimal(12, 2)
-  pagoQuincenal          Decimal?       @db.Decimal(12, 2) // FIDUCIARIO: 12 quincenas
+  capital                    Decimal        @db.Decimal(12, 2)
+  comision                   Decimal        @default(0) @db.Decimal(12, 2)
+  montoReal                  Decimal        @db.Decimal(12, 2)
+  tasaInteres                Decimal        @db.Decimal(6, 4)
+  interes                    Decimal        @db.Decimal(12, 2)
+  totalPago                  Decimal        @db.Decimal(12, 2)
+  pagoSemanal                Decimal?       @db.Decimal(12, 2)
+  pagoDiario                 Decimal?       @db.Decimal(12, 2)
+  pagoQuincenal              Decimal?       @db.Decimal(12, 2) // FIDUCIARIO: 12 quincenas
   // FIDUCIARIO: frecuencia de cobro definida por DG en contrapropuesta.
   // 'QUINCENAL' (default/null) = 12 pagos cada 15 días (15 y 30 del mes).
   // 'SEMANAL'  = 24 pagos semanales de pagoQuincenal/2 (mismo plazo total
   // de 6 meses, mismo interés total). Solo aplica si tipo = FIDUCIARIO;
   // los demás productos ignoran este campo.
-  frecuenciaFiduciario   String?
+  frecuenciaFiduciario       String?
   // Plazos
-  plazo                  Int
-  fechaDesembolso        DateTime?
-  fechaPrimerPago        DateTime? // Fecha ancla del calendario — definida por DG en contrapropuesta
-  diaPago                String? // Día de cobro: "DOMINGO", "LUNES", etc.
+  plazo                      Int
+  fechaDesembolso            DateTime?
+  fechaPrimerPago            DateTime? // Fecha ancla del calendario — definida por DG en contrapropuesta
+  diaPago                    String? // Día de cobro: "DOMINGO", "LUNES", etc.
   // Campos de comportamiento (para cálculo de comisiones y tasas)
-  ciclo                  Int            @default(1) // INDIVIDUAL: número de ciclo (1, 2, 3…)
-  tuvoAtraso             Boolean        @default(false) // INDIVIDUAL: afecta comisión de renovación
-  clienteIrregular       Boolean        @default(false) // ÁGIL: determina tasa $65 o $75
-  tipoGrupo              String? // SOLIDARIO: "REGULAR" o "RESCATE"
+  ciclo                      Int            @default(1) // INDIVIDUAL: número de ciclo (1, 2, 3…)
+  tuvoAtraso                 Boolean        @default(false) // INDIVIDUAL: afecta comisión de renovación
+  clienteIrregular           Boolean        @default(false) // ÁGIL: determina tasa $65 o $75
+  tipoGrupo                  String? // SOLIDARIO: "REGULAR" o "RESCATE"
   // SOLIDARIO: el integrante elegido por DG como coordinadora del grupo.
   // El loan del coordinador es el ancla del contrato y desde el que se
   // dispara la activación grupal (foto + comisiones se propagan al resto).
-  esCoordinadora         Boolean        @default(false)
+  esCoordinadora             Boolean        @default(false)
   // Día (LUNES..DOMINGO) y hora límite (HH:MM 24h) de cobro definidos por
   // DG al aprobar este préstamo. Se plasman en el contrato. Antes venían
   // del BranchContractConfig por sucursal; ahora son por-préstamo para que
   // DG decida según el cliente. BranchContractConfig sigue como fallback
   // para créditos viejos donde estos campos quedaron en NULL.
-  diaCobro               String?
-  horaLimiteCobro        String?
+  diaCobro                   String?
+  horaLimiteCobro            String?
   // Campos FIDUCIARIO
-  tipoGarantia           String? // "MUEBLE" o "INMUEBLE"
-  descripcionGarantia    String?
-  valorGarantia          Decimal?       @db.Decimal(12, 2)
+  tipoGarantia               String? // "MUEBLE" o "INMUEBLE"
+  descripcionGarantia        String?
+  valorGarantia              Decimal?       @db.Decimal(12, 2)
   // Checklist de documentos (JSON array of {id, label, checked})
-  documentChecklist      Json?
+  documentChecklist          Json?
   // DG solicita documentación antes de activar
-  requiereDocumentos     Boolean        @default(false)
+  requiereDocumentos         Boolean        @default(false)
   // Seguro de apertura
-  seguro                 Decimal?       @db.Decimal(12, 2) // Monto del seguro cobrado
-  seguroMetodoPago       PaymentMethod? // CASH | TRANSFER
-  seguroPendiente        Boolean        @default(false) // Seguro por transferencia pendiente de verificación por gerente
+  seguro                     Decimal?       @db.Decimal(12, 2) // Monto del seguro cobrado
+  seguroMetodoPago           PaymentMethod? // CASH | TRANSFER
+  seguroPendiente            Boolean        @default(false) // Seguro por transferencia pendiente de verificación por gerente
   // Evidencia de desembolso
-  desembolsoFotoUrl      String? // URL de la foto (Cloudinary)
-  desembolsoLat          Float? // Latitud GPS del desembolso
-  desembolsoLng          Float? // Longitud GPS del desembolso
-  desembolsoFotoAt       DateTime? // Cuándo se subió la evidencia
+  desembolsoFotoUrl          String? // URL de la foto (Cloudinary)
+  desembolsoLat              Float? // Latitud GPS del desembolso
+  desembolsoLng              Float? // Longitud GPS del desembolso
+  desembolsoFotoAt           DateTime? // Cuándo se subió la evidencia
   // ── Evidencia de desembolso por VIDEO (nuevo flujo anti-fraude) ─────
   // El cliente graba un video diciendo su nombre, la fecha, el monto y
   // una palabra del dia (nonce) que genero el server al iniciar la
@@ -531,79 +533,79 @@ model Loan {
   // Claude Vision para validar todos los checks automaticamente.
   // Los campos siguen a los ya existentes de la foto — cuando ambos
   // esten llenos, el video reemplaza a la foto como evidencia oficial.
-  desembolsoVideoUrl              String?   // Cloudinary URL del video
-  desembolsoPalabraDelDia         String?   // Nonce que el cliente debe decir
-  desembolsoSesionIniciadaAt      DateTime? // Cuando se pidio la palabra del dia
-  desembolsoVideoSubidoAt         DateTime? // Cuando llego el video
-  desembolsoTranscripcion         String?   // Texto reconocido por Whisper (audit)
-  desembolsoValidacion            Json?     // Reporte de los 5 checks (nombre/fecha/monto/palabra/dinero-visible)
-  desembolsoAprobado              Boolean?  // null=pendiente, true=paso auto, false=rechazado
-  desembolsoIntentos              Int       @default(0) // Cuantas veces el coord ha reintentado
+  desembolsoVideoUrl         String? // Cloudinary URL del video
+  desembolsoPalabraDelDia    String? // Nonce que el cliente debe decir
+  desembolsoSesionIniciadaAt DateTime? // Cuando se pidio la palabra del dia
+  desembolsoVideoSubidoAt    DateTime? // Cuando llego el video
+  desembolsoTranscripcion    String? // Texto reconocido por Whisper (audit)
+  desembolsoValidacion       Json? // Reporte de los 5 checks (nombre/fecha/monto/palabra/dinero-visible)
+  desembolsoAprobado         Boolean? // null=pendiente, true=paso auto, false=rechazado
+  desembolsoIntentos         Int            @default(0) // Cuantas veces el coord ha reintentado
   // Escalamiento manual por Mesa de Control cuando algo se ve raro
   // (mismo coord con muchos rechazos, GPS lejos de la sucursal, video
   // que aprobo auto pero con evidencia debil, etc.). Al escalar se
   // notifica a Direccion y queda marcado el desembolso para revision.
-  desembolsoEscaladoAt            DateTime?
-  desembolsoEscaladoPorId         String?
-  desembolsoEscaladoNota          String?
+  desembolsoEscaladoAt       DateTime?
+  desembolsoEscaladoPorId    String?
+  desembolsoEscaladoNota     String?
   // ── Activacion Virtual (clientes 100% online) ─────────────────────
   // Para 3 clientes especiales que trabajan solo por celular / transfer
   // y no pueden grabar video, el DG marca `activacionVirtual = true` al
   // aprobar. En vez del flujo de video, el coord sube una FOTO del
   // comprobante de transferencia (sin IA, solo evidencia auditada).
-  activacionVirtual               Boolean   @default(false)
-  transferenciaFotoUrl            String?   // Cloudinary URL del comprobante
-  transferenciaFotoAt             DateTime? // Cuando se subio
-  transferenciaSubidaPorId        String?   // userId del coord que subio
+  activacionVirtual          Boolean        @default(false)
+  transferenciaFotoUrl       String? // Cloudinary URL del comprobante
+  transferenciaFotoAt        DateTime? // Cuando se subio
+  transferenciaSubidaPorId   String? // userId del coord que subio
   // Aval — nombre en un solo string libre para retro-compat + los
   // subcampos estructurados que llenan los nuevos formularios. Direccion
   // el aval no comparte tabla con Client, asi que su descomposicion
   // vive aqui mismo en Loan (todos nullable para no romper historicos).
-  avalNombre             String?
-  avalNombres            String?
-  avalApellidoPaterno    String?
-  avalApellidoMaterno    String?
-  avalTelefono           String?
-  avalTelefonoAlt        String?
-  avalDireccion          String?
-  avalDomicilioCalle     String?
-  avalDomicilioNumExt    String?
-  avalDomicilioNumInt    String?
-  avalDomicilioColonia   String?
-  avalDomicilioMunicipio String?
-  avalDomicilioEstado    String?
-  avalDomicilioCP        String?
-  avalRelacion           String? // "CONYUGE", "FAMILIAR", "CONOCIDO", etc.
+  avalNombre                 String?
+  avalNombres                String?
+  avalApellidoPaterno        String?
+  avalApellidoMaterno        String?
+  avalTelefono               String?
+  avalTelefonoAlt            String?
+  avalDireccion              String?
+  avalDomicilioCalle         String?
+  avalDomicilioNumExt        String?
+  avalDomicilioNumInt        String?
+  avalDomicilioColonia       String?
+  avalDomicilioMunicipio     String?
+  avalDomicilioEstado        String?
+  avalDomicilioCP            String?
+  avalRelacion               String? // "CONYUGE", "FAMILIAR", "CONOCIDO", etc.
   // Aprobación
-  aprobadoPorId          String?
-  aprobadoPor            User?          @relation("ApprovedLoans", fields: [aprobadoPorId], references: [id])
-  aprobadoAt             DateTime?
-  rechazadoPorId         String?
-  rechazadoPor           User?          @relation("RejectedLoans", fields: [rechazadoPorId], references: [id])
-  razonRechazo           String?
-  notas                  String?
+  aprobadoPorId              String?
+  aprobadoPor                User?          @relation("ApprovedLoans", fields: [aprobadoPorId], references: [id])
+  aprobadoAt                 DateTime?
+  rechazadoPorId             String?
+  rechazadoPor               User?          @relation("RejectedLoans", fields: [rechazadoPorId], references: [id])
+  razonRechazo               String?
+  notas                      String?
   // Mesa de Control — revisión intermedia entre creación y aprobación de DG.
   // revisionNotasGenerales: observaciones libres que Mesa de Control redacta
   // sobre la solicitud (visibles al coordinador cuando el préstamo regresa).
   // revisadoPorId / revisadoAt: quién decidió el último cambio de estado
   // (forward a DG o regreso al coordinador).
-  revisionNotasGenerales String?
-  revisadoPorId          String?
-  revisadoPor            User?          @relation("RevisedLoans", fields: [revisadoPorId], references: [id])
-  revisadoAt             DateTime?
+  revisionNotasGenerales     String?
+  revisadoPorId              String?
+  revisadoPor                User?          @relation("RevisedLoans", fields: [revisadoPorId], references: [id])
+  revisadoAt                 DateTime?
   // Flujo secuencial de activación (Fase 6 — 3 candados)
-  activationStartedAt    DateTime?
-  activationCanceledAt   DateTime?
-  activationCanceledBy   String?
-  activationCancelReason String?
+  activationStartedAt        DateTime?
+  activationCanceledAt       DateTime?
+  activationCanceledBy       String?
+  activationCancelReason     String?
   // Renovación anticipada
-  loanOriginalId         String? // ID del crédito que se está renovando
-  loanOriginal           Loan?          @relation("LoanRenewal", fields: [loanOriginalId], references: [id])
-  loanRenovado           Loan[]         @relation("LoanRenewal")
-  descuentoRenovacion    Decimal?       @db.Decimal(12, 2) // Monto financiado descontado del nuevo crédito
-  pagosFinanciadosIds    Json? // IDs de PaymentSchedule del crédito anterior que pasan a FINANCIADO al activar
-  createdAt              DateTime       @default(now())
-  updatedAt              DateTime       @updatedAt
+  loanOriginalId             String? // ID del crédito que se está renovando
+  loanOriginal               Loan?          @relation("LoanRenewal", fields: [loanOriginalId], references: [id])
+  loanRenovado               Loan[]         @relation("LoanRenewal")
+  descuentoRenovacion        Decimal?       @db.Decimal(12, 2) // Monto financiado descontado del nuevo crédito
+  pagosFinanciadosIds        Json? // IDs de PaymentSchedule del crédito anterior que pasan a FINANCIADO al activar
+  createdAt                  DateTime       @default(now())
+  updatedAt                  DateTime       @updatedAt
 
   schedule                  PaymentSchedule[]
   payments                  Payment[]
@@ -625,11 +627,11 @@ model Loan {
 }
 
 model LoanDocument {
-  id           String   @id @default(uuid())
+  id           String    @id @default(uuid())
   loanId       String
-  loan         Loan     @relation(fields: [loanId], references: [id])
+  loan         Loan      @relation(fields: [loanId], references: [id])
   subidoPor    String
-  uploadedBy   User     @relation(fields: [subidoPor], references: [id])
+  uploadedBy   User      @relation(fields: [subidoPor], references: [id])
   tipo         String // "SOLICITUD", "INE_FRENTE", "INE_REVERSO", "COMPROBANTE_DOMICILIO", "CONTRATO", "PAGARE", "FOTO", "AVAL_INE", "OTRO"
   archivoUrl   String
   descripcion  String?
@@ -637,7 +639,7 @@ model LoanDocument {
   // en cada revisión; no guardamos historial de observaciones previas.
   revisionNota String?
   revisadoAt   DateTime?
-  createdAt    DateTime @default(now())
+  createdAt    DateTime  @default(now())
 }
 
 model LoanApproval {
@@ -683,39 +685,39 @@ model PaymentSchedule {
 // (paymentCobroId) con su propio ticket. Si no la cobra, queda
 // registrada como pendiente para reportes.
 model MoraCobro {
-  id             String   @id @default(uuid())
-  companyId      String
-  company        Company  @relation(fields: [companyId], references: [id])
-  branchId       String
-  branch         Branch   @relation(fields: [branchId], references: [id])
-  loanId         String
-  loan           Loan     @relation(fields: [loanId], references: [id], onDelete: Cascade)
-  scheduleId     String
-  schedule       PaymentSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
-  clientId       String
-  client         Client   @relation(fields: [clientId], references: [id])
-  cobradorId     String
-  cobrador       User     @relation("MorasGeneradas", fields: [cobradorId], references: [id])
+  id              String          @id @default(uuid())
+  companyId       String
+  company         Company         @relation(fields: [companyId], references: [id])
+  branchId        String
+  branch          Branch          @relation(fields: [branchId], references: [id])
+  loanId          String
+  loan            Loan            @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  scheduleId      String
+  schedule        PaymentSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  clientId        String
+  client          Client          @relation(fields: [clientId], references: [id])
+  cobradorId      String
+  cobrador        User            @relation("MorasGeneradas", fields: [cobradorId], references: [id])
   // MULTA ($200 mismo día después de 14:00 CDMX) | MORA ($500 en día
   // posterior). Se puede tener a lo más una MULTA y una MORA por
   // schedule (constraint (scheduleId, tipo)) — Direccion pidió poder
   // cobrar las dos por separado cuando el atraso lo amerita.
-  tipo           String
-  monto          Decimal  @db.Decimal(12, 2)
+  tipo            String
+  monto           Decimal         @db.Decimal(12, 2)
   // Payment que disparó la generación (el pago tardío del schedule).
   // Nullable porque la mora puede capturarse ANTES de que se pague el
   // pago principal — el coordinador puede cobrar mora sola y el pago
   // se aplica después. El @unique aplica solo entre valores no-null
   // en Postgres, así que múltiples null no chocan.
-  paymentOrigenId String?  @unique
-  paymentOrigen   Payment? @relation("PaymentGeneraMora", fields: [paymentOrigenId], references: [id], onDelete: Cascade)
+  paymentOrigenId String?         @unique
+  paymentOrigen   Payment?        @relation("PaymentGeneraMora", fields: [paymentOrigenId], references: [id], onDelete: Cascade)
   // Si el cobrador cobró la multa/mora en el mismo request, aquí el
   // Payment que la respalda. Null si no se cobró.
-  paymentCobroId String?  @unique
-  paymentCobro   Payment? @relation("PaymentCobroMora", fields: [paymentCobroId], references: [id], onDelete: SetNull)
-  cobrada        Boolean  @default(false)
-  cobradaAt      DateTime?
-  createdAt      DateTime @default(now())
+  paymentCobroId  String?         @unique
+  paymentCobro    Payment?        @relation("PaymentCobroMora", fields: [paymentCobroId], references: [id], onDelete: SetNull)
+  cobrada         Boolean         @default(false)
+  cobradaAt       DateTime?
+  createdAt       DateTime        @default(now())
 
   @@unique([scheduleId, tipo])
   @@index([companyId, createdAt])
@@ -725,66 +727,66 @@ model MoraCobro {
 }
 
 model Payment {
-  id                  String              @id @default(uuid())
-  loanId              String
-  loan                Loan                @relation(fields: [loanId], references: [id])
-  scheduleId          String?
-  schedule            PaymentSchedule?    @relation(fields: [scheduleId], references: [id])
-  cobradorId          String
-  cobrador            User                @relation(fields: [cobradorId], references: [id])
-  clientId            String
-  client              Client              @relation(fields: [clientId], references: [id])
-  monto               Decimal             @db.Decimal(12, 2)
-  metodoPago          PaymentMethod
-  cambioEntregado     Decimal             @default(0) @db.Decimal(12, 2)
-  notas               String?
-  fechaHora           DateTime            @default(now())
-  createdAt           DateTime            @default(now())
+  id                        String              @id @default(uuid())
+  loanId                    String
+  loan                      Loan                @relation(fields: [loanId], references: [id])
+  scheduleId                String?
+  schedule                  PaymentSchedule?    @relation(fields: [scheduleId], references: [id])
+  cobradorId                String
+  cobrador                  User                @relation(fields: [cobradorId], references: [id])
+  clientId                  String
+  client                    Client              @relation(fields: [clientId], references: [id])
+  monto                     Decimal             @db.Decimal(12, 2)
+  metodoPago                PaymentMethod
+  cambioEntregado           Decimal             @default(0) @db.Decimal(12, 2)
+  notas                     String?
+  fechaHora                 DateTime            @default(now())
+  createdAt                 DateTime            @default(now())
   // Cancelación (Fase 6 — botón "Atrás" del candado 2 de activación)
-  canceledAt          DateTime?
+  canceledAt                DateTime?
   // Transferencia bancaria
-  cuentaDestinoId     String?
-  cuentaDestino       CompanyBankAccount? @relation(fields: [cuentaDestinoId], references: [id])
-  idTransferencia     String? // Referencia/ID de la transferencia (legacy: texto libre; nuevo: código MK-XXXXXX)
-  statusTransferencia String? // "PENDIENTE" | "VERIFICADO"
-  verificadoPorId     String?
-  verificadoPor       User?               @relation("VerifiedTransfers", fields: [verificadoPorId], references: [id])
-  verificadoAt        DateTime?
+  cuentaDestinoId           String?
+  cuentaDestino             CompanyBankAccount? @relation(fields: [cuentaDestinoId], references: [id])
+  idTransferencia           String? // Referencia/ID de la transferencia (legacy: texto libre; nuevo: código MK-XXXXXX)
+  statusTransferencia       String? // "PENDIENTE" | "VERIFICADO"
+  verificadoPorId           String?
+  verificadoPor             User?               @relation("VerifiedTransfers", fields: [verificadoPorId], references: [id])
+  verificadoAt              DateTime?
   // Aclaración solicitada: el verificador (GZ/DG) no encontró el depósito
   // en la cuenta y pide al coord que revise. El Payment sigue en
   // statusTransferencia='PENDIENTE' pero no vuelve a aparecer como
   // listo-para-verificar hasta que el coord responde con nueva evidencia.
-  aclaracionSolicitadaAt     DateTime?
-  aclaracionSolicitadaPorId  String?
-  aclaracionSolicitadaPor    User?    @relation("ClarificationsRequested", fields: [aclaracionSolicitadaPorId], references: [id])
-  aclaracionNota             String?  // Mensaje del verificador al coord
-  aclaracionRespuesta        String?  // Mensaje del coord al reenviar
-  aclaracionRespondidaAt     DateTime?
+  aclaracionSolicitadaAt    DateTime?
+  aclaracionSolicitadaPorId String?
+  aclaracionSolicitadaPor   User?               @relation("ClarificationsRequested", fields: [aclaracionSolicitadaPorId], references: [id])
+  aclaracionNota            String? // Mensaje del verificador al coord
+  aclaracionRespuesta       String? // Mensaje del coord al reenviar
+  aclaracionRespondidaAt    DateTime?
   // Foto del comprobante que sube el coord con la transferencia (Fase 1
   // verificación — ya no se depende solo del número de referencia; además
   // se persiste el código único generado por el sistema vía TransferCode).
-  comprobanteFotoUrl  String?
-  comprobanteFotoAt   DateTime?
+  comprobanteFotoUrl        String?
+  comprobanteFotoAt         DateTime?
   // Número / ID devuelto por el banco al cliente al hacer la transferencia
   // (ej. número de autorización SPEI). Opcional — si el cliente lo tiene
   // lo captura y queda como pista extra para auditoría; distinto del código
   // MK-XXXXXX que vive en idTransferencia / TransferCode.code.
-  referenciaBanco     String?
-  transferCode        TransferCode?
+  referenciaBanco           String?
+  transferCode              TransferCode?
   // Cobertura solidaria (grupo Solidario)
-  esCoberturaGrupal   Boolean             @default(false)
-  cubridoPorClienteId String?
-  cubridoPor          Client?             @relation("CoberturaGrupal", fields: [cubridoPorClienteId], references: [id])
-  montoPropio         Decimal?            @db.Decimal(12, 2) // su parte individual
-  montoCubierto       Decimal?            @db.Decimal(12, 2) // lo que cubrió de otra
+  esCoberturaGrupal         Boolean             @default(false)
+  cubridoPorClienteId       String?
+  cubridoPor                Client?             @relation("CoberturaGrupal", fields: [cubridoPorClienteId], references: [id])
+  montoPropio               Decimal?            @db.Decimal(12, 2) // su parte individual
+  montoCubierto             Decimal?            @db.Decimal(12, 2) // lo que cubrió de otra
 
   cashBreakdown CashBreakdown[]
   tickets       Ticket[]
   // Relaciones con MoraCobro:
   //   PaymentGeneraMora  → este Payment fue el que disparó la multa/mora.
   //   PaymentCobroMora   → este Payment respalda el cobro de la multa/mora.
-  moraGenerada  MoraCobro?     @relation("PaymentGeneraMora")
-  moraCobrada   MoraCobro?     @relation("PaymentCobroMora")
+  moraGenerada  MoraCobro?      @relation("PaymentGeneraMora")
+  moraCobrada   MoraCobro?      @relation("PaymentCobroMora")
 
   // Lookups frecuentes: pagos vivos de un schedule (desglose en
   // calendario), pagos de un cobrador por ventana (banca/corte/mora),
@@ -821,7 +823,7 @@ model CompanyBankAccount {
   // transferencia. Vacío = ninguna (equivale a no aparecer en el
   // dropdown). Tenancingo — al ser central — se etiqueta en todas las
   // cuentas de forma explícita.
-  branches BankAccountBranch[]
+  branches      BankAccountBranch[]
 }
 
 // Tabla puente cuenta-bancaria ↔ sucursal. Una cuenta puede estar
@@ -1074,14 +1076,14 @@ model CompanyContractConfig {
 }
 
 model BranchContractConfig {
-  id              String   @id @default(uuid())
-  branchId        String   @unique
-  codigoSucursal  String   @unique
-  ciudad          String
-  diaCobro        String
-  horaLimiteCobro String
-  folioYear       Int      @default(2026)
-  folioLastNumber Int      @default(0)
+  id                     String   @id @default(uuid())
+  branchId               String   @unique
+  codigoSucursal         String   @unique
+  ciudad                 String
+  diaCobro               String
+  horaLimiteCobro        String
+  folioYear              Int      @default(2026)
+  folioLastNumber        Int      @default(0)
   // Override de comisión para créditos INDIVIDUAL en renovación (ciclo >= 2
   // y sin atraso) en esta sucursal. Fracción 0..1, ej. 0.10 = 10%.
   // Cuando es null, aplica la regla global (ciclos 2/3+ = 7%). Direccion
@@ -1090,8 +1092,8 @@ model BranchContractConfig {
   // El caso "tuvoAtraso=true" siempre queda en 12% (más punitivo), no lo
   // toca este override.
   comisionRenovacionFija Decimal? @db.Decimal(5, 4)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
 }
 
 // ─────────────────────────────────────────
@@ -1148,31 +1150,31 @@ enum EmpleadoEstatus {
 }
 
 model EmployeeRecord {
-  id                  String          @id @default(uuid())
-  companyId           String
-  company             Company         @relation(fields: [companyId], references: [id])
+  id        String  @id @default(uuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
 
-  nombre              String
-  sucursal            String?         // texto libre — autocompletar con sucursales reales en UI
-  estatus             EmpleadoEstatus @default(ACTIVO)
-  nacionalidad        String?
-  edad                Int?
-  identificacion      String?
-  estadoCivil         String?
-  domicilio           String?
-  sueldo              Decimal?        @db.Decimal(12, 2)
-  base                String?         // monto en letras: "(DOS MIL PESOS 00/100 MN)"
-  puesto              String?
-  profesion           String?         // escolaridad
-  telefono            String?
-  contactoEmergencia  String?
-  parentesco          String?
-  telefono2           String?
-  fechaEntrada        DateTime?       @db.Date
-  fechaBaja           DateTime?       @db.Date
+  nombre             String
+  sucursal           String? // texto libre — autocompletar con sucursales reales en UI
+  estatus            EmpleadoEstatus @default(ACTIVO)
+  nacionalidad       String?
+  edad               Int?
+  identificacion     String?
+  estadoCivil        String?
+  domicilio          String?
+  sueldo             Decimal?        @db.Decimal(12, 2)
+  base               String? // monto en letras: "(DOS MIL PESOS 00/100 MN)"
+  puesto             String?
+  profesion          String? // escolaridad
+  telefono           String?
+  contactoEmergencia String?
+  parentesco         String?
+  telefono2          String?
+  fechaEntrada       DateTime?       @db.Date
+  fechaBaja          DateTime?       @db.Date
 
-  createdAt           DateTime        @default(now())
-  updatedAt           DateTime        @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([companyId])
 }
@@ -1196,7 +1198,7 @@ model NominaEsquemaOverride {
   // userId para asegurar un override único por semana.
   semanaSabado DateTime      @db.Date
   esquema      EsquemaNomina
-  createdBy    String?       // userId del DG/DC que hizo el cambio
+  createdBy    String? // userId del DG/DC que hizo el cambio
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -1230,20 +1232,20 @@ model NominaEsquemaOverride {
 // pagos TRANSFER sí requieren código + foto.
 // ─────────────────────────────────────────────────────────────────────
 enum TransferCodeTipo {
-  PAYMENT           // pago de amortización (cuota)
+  PAYMENT // pago de amortización (cuota)
   COMISION_APERTURA // candado 2 de activación / seguro
-  GROUP_PAYMENT     // cobro grupal (varias cuotas al grupo)
+  GROUP_PAYMENT // cobro grupal (varias cuotas al grupo)
 }
 
 model TransferCode {
-  id              String   @id @default(uuid())
-  code            String   @unique
+  id              String             @id @default(uuid())
+  code            String             @unique
   companyId       String
   loanId          String
-  loan            Loan     @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  loan            Loan               @relation(fields: [loanId], references: [id], onDelete: Cascade)
   cuentaDestinoId String
   cuentaDestino   CompanyBankAccount @relation(fields: [cuentaDestinoId], references: [id])
-  montoEsperado   Decimal  @db.Decimal(12, 2)
+  montoEsperado   Decimal            @db.Decimal(12, 2)
   tipo            TransferCodeTipo
   // IDs opcionales para contexto — permiten regenerar/validar sobre el
   // mismo "intento" (ej. mismo schedule del mismo loan).
@@ -1263,8 +1265,8 @@ model TransferCode {
   invalidatedReason String?
 
   usedAt    DateTime?
-  paymentId String?  @unique
-  payment   Payment? @relation(fields: [paymentId], references: [id])
+  paymentId String?   @unique
+  payment   Payment?  @relation(fields: [paymentId], references: [id])
 
   @@index([loanId, tipo, usedAt, invalidatedAt])
   @@index([expiresAt])
@@ -1291,39 +1293,39 @@ model TransferCode {
 // ─────────────────────────────────────────────────────────────────────
 enum ArqueoTipo {
   INDIVIDUAL // target: un user específico
-  BRANCH     // target: todos los users activos de una sucursal
-  GLOBAL     // target: todos los users activos de la empresa (menos DG/DC/DS/SA)
+  BRANCH // target: todos los users activos de una sucursal
+  GLOBAL // target: todos los users activos de la empresa (menos DG/DC/DS/SA)
 }
 
 model Arqueo {
-  id              String       @id @default(uuid())
-  companyId       String
-  company         Company      @relation(fields: [companyId], references: [id])
-  tipo            ArqueoTipo
-  branchId        String?      // solo cuando tipo = BRANCH
-  branch          Branch?      @relation(fields: [branchId], references: [id])
-  lanzadoPorId    String
-  lanzadoPor      User         @relation("ArqueosLanzados", fields: [lanzadoPorId], references: [id])
-  lanzadoAt       DateTime     @default(now())
+  id             String     @id @default(uuid())
+  companyId      String
+  company        Company    @relation(fields: [companyId], references: [id])
+  tipo           ArqueoTipo
+  branchId       String? // solo cuando tipo = BRANCH
+  branch         Branch?    @relation(fields: [branchId], references: [id])
+  lanzadoPorId   String
+  lanzadoPor     User       @relation("ArqueosLanzados", fields: [lanzadoPorId], references: [id])
+  lanzadoAt      DateTime   @default(now())
   // Cancelación (opcional) — el que lanzó o cualquier DG/DC/DS puede
   // cancelar un arqueo que todavía tenga capturas pendientes.
-  canceladoAt     DateTime?
-  canceladoPorId  String?
-  canceladoPor    User?        @relation("ArqueosCancelados", fields: [canceladoPorId], references: [id])
-  canceladoRazon  String?
+  canceladoAt    DateTime?
+  canceladoPorId String?
+  canceladoPor   User?      @relation("ArqueosCancelados", fields: [canceladoPorId], references: [id])
+  canceladoRazon String?
 
-  capturas        ArqueoCaptura[]
+  capturas ArqueoCaptura[]
 
   @@index([companyId, lanzadoAt])
   @@index([branchId])
 }
 
 model ArqueoCaptura {
-  id         String   @id @default(uuid())
-  arqueoId   String
-  arqueo     Arqueo   @relation(fields: [arqueoId], references: [id], onDelete: Cascade)
-  userId     String
-  user       User     @relation("ArqueoCapturasUsuario", fields: [userId], references: [id])
+  id          String    @id @default(uuid())
+  arqueoId    String
+  arqueo      Arqueo    @relation(fields: [arqueoId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation("ArqueoCapturasUsuario", fields: [userId], references: [id])
   // Null hasta que el user captura. Mientras siga null, la pantalla
   // sigue congelada para ese user.
   capturadoAt DateTime?
@@ -1337,9 +1339,9 @@ model ArqueoCaptura {
 
   // Snapshot de lo que el sistema esperaba al momento de capturar —
   // así la comparativa queda inmutable aunque luego se cancelen pagos.
-  totalEfectivoEsperado        Decimal? @db.Decimal(12, 2)
-  totalTransferenciasEsperado  Decimal? @db.Decimal(12, 2)
-  semanaMKSabado               DateTime? @db.Date  // sábado inicio de la semana MK sobre la que se calculó
+  totalEfectivoEsperado       Decimal?  @db.Decimal(12, 2)
+  totalTransferenciasEsperado Decimal?  @db.Decimal(12, 2)
+  semanaMKSabado              DateTime? @db.Date // sábado inicio de la semana MK sobre la que se calculó
 
   // Cuando el admin cancela un arqueo con capturas pendientes, se marca
   // así para no bloquear a los users ya sin razón.
@@ -1381,12 +1383,12 @@ model ArqueoCaptura {
 // hasta cerrar. DC/DG exentos.
 // ─────────────────────────────────────────────────────────────────────
 enum CorteEstado {
-  ABIERTO    // Usuario ya puede entregar; está revisando o editando.
-  ENTREGADO  // Subió foto + marcó "entregado"; pendiente de aceptación.
-  ACEPTADO   // Receptor confirmó. Pipeline cerrado para este Corte.
-  RECHAZADO  // Receptor rechazó. Vuelve a ABIERTO después de la razón
-             // visible al dueño; este estado es solo un marker histórico
-             // (cuando sucede, el flujo real continúa en un nuevo ciclo).
+  ABIERTO // Usuario ya puede entregar; está revisando o editando.
+  ENTREGADO // Subió foto + marcó "entregado"; pendiente de aceptación.
+  ACEPTADO // Receptor confirmó. Pipeline cerrado para este Corte.
+  RECHAZADO // Receptor rechazó. Vuelve a ABIERTO después de la razón
+  // visible al dueño; este estado es solo un marker histórico
+  // (cuando sucede, el flujo real continúa en un nuevo ciclo).
 }
 
 model Corte {
@@ -1398,7 +1400,7 @@ model Corte {
   // Un user puede tener VARIOS parciales por día + varios consolidados.
   // Unique: (userId, fecha, numeroCorte, tipo).
   fecha     DateTime @db.Date
-  branchId  String   // sucursal del user al momento de abrir el corte
+  branchId  String // sucursal del user al momento de abrir el corte
   branch    Branch   @relation("CortesEnBranch", fields: [branchId], references: [id])
 
   // ─── Tipo + numeración ──────────────────────────────────────────────
@@ -1426,46 +1428,46 @@ model Corte {
 
   // Receptor seleccionado (concentrador local o DC/DG).
   receptorId String?
-  receptor   User?    @relation("CortesRecibidos", fields: [receptorId], references: [id])
+  receptor   User?   @relation("CortesRecibidos", fields: [receptorId], references: [id])
 
   // Evidencia de entrega
-  fotoTicketUrl  String?
-  fotoTicketAt   DateTime?
-  entregadoAt    DateTime?
+  fotoTicketUrl String?
+  fotoTicketAt  DateTime?
+  entregadoAt   DateTime?
 
   // Flujo de aceptación por el receptor
   aceptadoAt    DateTime?
   // Monto que el receptor dice haber recibido realmente. Si coincide
   // con totalAEntregar, no hay discrepancia. Si no, se rechaza (regla A).
-  montoAceptado Decimal? @db.Decimal(12, 2)
+  montoAceptado Decimal?  @db.Decimal(12, 2)
 
-  rechazadoAt     DateTime?
-  rechazoRazon    String?
+  rechazadoAt  DateTime?
+  rechazoRazon String?
 
-  estado      CorteEstado @default(ABIERTO)
+  estado CorteEstado @default(ABIERTO)
 
   // ─── CONSOLIDADO (concentradora → DG/DC) ────────────────────────────
   // Link bidireccional: cada PARCIAL que está incluido en un consolidado
   // referencia aquí. Cuando el consolidado se RECHAZA, los parciales se
   // liberan (consolidadoPadreId = null) para que puedan agruparse en un
   // consolidado nuevo.
-  consolidadoPadreId    String?
-  consolidadoPadre      Corte?   @relation("ConsolidadoHijos", fields: [consolidadoPadreId], references: [id], onDelete: SetNull)
-  consolidadoHijos      Corte[]  @relation("ConsolidadoHijos")
+  consolidadoPadreId String?
+  consolidadoPadre   Corte?  @relation("ConsolidadoHijos", fields: [consolidadoPadreId], references: [id], onDelete: SetNull)
+  consolidadoHijos   Corte[] @relation("ConsolidadoHijos")
 
   // Método de entrega del CONSOLIDADO. Null para PARCIAL.
   //   EFECTIVO_FIRMADO: concentradora entregó físico + foto del ticket
   //     firmado por DG/DC al recibir.
   //   TRANSFERENCIA: concentradora hizo transferencia bancaria + foto
   //     del comprobante.
-  metodoEntregaFinal    MetodoEntregaFinal?
-  transferenciaFotoUrl  String?
-  transferenciaFotoAt   DateTime?
+  metodoEntregaFinal   MetodoEntregaFinal?
+  transferenciaFotoUrl String?
+  transferenciaFotoAt  DateTime?
 
   // Metadata adicional
-  autoCreadoAt DateTime?  // marcado por el cron 18:00 (vs manual)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  autoCreadoAt DateTime? // marcado por el cron 18:00 (vs manual)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   @@unique([userId, fecha, numeroCorte, tipo])
   @@index([companyId, fecha])
@@ -1479,11 +1481,42 @@ model Corte {
 }
 
 enum CorteTipo {
-  PARCIAL        // coord → concentradora (varios/día)
-  CONSOLIDADO    // concentradora → DG/DC (varios/día, agrupa parciales)
+  PARCIAL // coord → concentradora (varios/día)
+  CONSOLIDADO // concentradora → DG/DC (varios/día, agrupa parciales)
 }
 
 enum MetodoEntregaFinal {
   EFECTIVO_FIRMADO
   TRANSFERENCIA
+}
+
+enum ChecadaTipo {
+  ENTRADA
+  SALIDA
+}
+
+/// Registro de asistencia de personal de campo. Inmutable: una vez
+/// creada no se puede editar ni borrar desde la UI. Una checada por
+/// (userId, fecha, tipo), garantizado por unique en BD.
+/// `fecha` es string YYYY-MM-DD en TZ local (America/Mexico_City) para
+/// evitar que una checada hecha 23:50 local se guarde con la fecha del
+/// día siguiente en UTC. La geolocalización viene del navegador al
+/// momento de presionar el botón.
+model Checada {
+  id        String      @id @default(uuid())
+  companyId String
+  company   Company     @relation(fields: [companyId], references: [id])
+  userId    String
+  user      User        @relation(fields: [userId], references: [id])
+  fecha     String // YYYY-MM-DD en TZ MX
+  tipo      ChecadaTipo
+  timestamp DateTime    @default(now())
+  lat       Float
+  lng       Float
+  accuracy  Float? // metros reportados por el navegador
+  createdAt DateTime    @default(now())
+
+  @@unique([userId, fecha, tipo])
+  @@index([companyId, fecha])
+  @@index([userId, fecha])
 }

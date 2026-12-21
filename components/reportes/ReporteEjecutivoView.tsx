@@ -271,21 +271,38 @@ function PdfSucursalButtons({ branchId, nombre }: { branchId: string; nombre: st
   }
 
   async function ver() {
+    // Abrir la ventana SINCRÓNICAMENTE desde el handler del click.
+    // Si lo hacemos después del `await obtenerBlobUrl()`, Chrome/Edge lo
+    // interpretan como popup programático y lo bloquean. Primero abrimos
+    // un about:blank y después le inyectamos la URL del blob cuando
+    // termine la generación.
+    const win = window.open('', '_blank', 'noopener,noreferrer')
+    if (!win) {
+      toast({
+        title: 'No se pudo abrir el PDF',
+        description: 'El navegador bloqueó la ventana — permite popups o usa "Descargar PDF".',
+        variant: 'destructive',
+      })
+      return
+    }
+    // Mientras se genera: pequeño loader para que la pestaña no se vea
+    // en blanco (Chrome a veces cierra about:blank huérfanos tras unos
+    // segundos si no se le pone contenido).
+    try {
+      win.document.write(
+        '<!doctype html><html><head><title>Generando PDF…</title><meta charset="utf-8"><style>body{background:#0f172a;color:#cbd5e1;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}</style></head><body>Generando PDF…</body></html>',
+      )
+    } catch { /* algunos browsers (iframes extraños) no permiten document.write en about:blank, ignorable */ }
+
     setModo('ver')
     try {
       const url = await obtenerBlobUrl()
-      // Abrir en nueva pestaña sin descargar. Revocar el blob URL
-      // después de 60s para dejar tiempo a que el browser lo cargue.
-      const win = window.open(url, '_blank', 'noopener,noreferrer')
-      if (!win) {
-        toast({
-          title: 'No se pudo abrir el PDF',
-          description: 'El navegador bloqueó la ventana — permite popups o usa "Descargar PDF".',
-          variant: 'destructive',
-        })
-      }
+      // Redirigir la ventana ya abierta al blob URL. Revocar después
+      // de 60s para dejar tiempo a que el browser lo descargue y renderee.
+      win.location.href = url
       setTimeout(() => URL.revokeObjectURL(url), 60_000)
     } catch (e) {
+      win.close()
       toast({ title: 'Error al generar el PDF', description: e instanceof Error ? e.message : 'Error', variant: 'destructive' })
     } finally { setModo('idle') }
   }

@@ -222,6 +222,10 @@ function SucursalTotalesStrip({ sucursal }: { sucursal: SucursalEjecutivo }) {
 function PdfSucursalButtons({ branchId, nombre }: { branchId: string; nombre: string }) {
   const { toast } = useToast()
   const [modo, setModo] = useState<'idle' | 'descargar' | 'ver'>('idle')
+  // Ver PDF abre un modal con iframe en vez de window.open — Edge/Chrome
+  // bloqueaban el popup aunque se dispara del click porque el open iba
+  // después de un await. El modal no tiene ese problema.
+  const [verUrl, setVerUrl] = useState<string | null>(null)
 
   async function obtenerBlobUrl(): Promise<string> {
     const res = await fetch(`/api/reportes/ejecutivo/pdf?branchId=${encodeURIComponent(branchId)}`)
@@ -271,54 +275,67 @@ function PdfSucursalButtons({ branchId, nombre }: { branchId: string; nombre: st
   }
 
   async function ver() {
-    // Abrir la ventana SINCRÓNICAMENTE desde el handler del click.
-    // Si lo hacemos después del `await obtenerBlobUrl()`, Chrome/Edge lo
-    // interpretan como popup programático y lo bloquean. Primero abrimos
-    // un about:blank y después le inyectamos la URL del blob cuando
-    // termine la generación.
-    const win = window.open('', '_blank', 'noopener,noreferrer')
-    if (!win) {
-      toast({
-        title: 'No se pudo abrir el PDF',
-        description: 'El navegador bloqueó la ventana — permite popups o usa "Descargar PDF".',
-        variant: 'destructive',
-      })
-      return
-    }
-    // Mientras se genera: pequeño loader para que la pestaña no se vea
-    // en blanco (Chrome a veces cierra about:blank huérfanos tras unos
-    // segundos si no se le pone contenido).
-    try {
-      win.document.write(
-        '<!doctype html><html><head><title>Generando PDF…</title><meta charset="utf-8"><style>body{background:#0f172a;color:#cbd5e1;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}</style></head><body>Generando PDF…</body></html>',
-      )
-    } catch { /* algunos browsers (iframes extraños) no permiten document.write en about:blank, ignorable */ }
-
+    // Abrir modal con iframe — cero riesgo de popup blocker porque no
+    // intentamos abrir ventana del navegador.
     setModo('ver')
     try {
       const url = await obtenerBlobUrl()
-      // Redirigir la ventana ya abierta al blob URL. Revocar después
-      // de 60s para dejar tiempo a que el browser lo descargue y renderee.
-      win.location.href = url
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      setVerUrl(url)
     } catch (e) {
-      win.close()
       toast({ title: 'Error al generar el PDF', description: e instanceof Error ? e.message : 'Error', variant: 'destructive' })
     } finally { setModo('idle') }
   }
 
+  function cerrarVer() {
+    if (verUrl) URL.revokeObjectURL(verUrl)
+    setVerUrl(null)
+  }
+
   const loading = modo !== 'idle'
   return (
-    <div className="flex items-center gap-2 flex-wrap">
-      <Button size="sm" variant="outline" onClick={ver} disabled={loading}>
-        {modo === 'ver' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
-        Ver
-      </Button>
-      <Button size="sm" variant="outline" onClick={descargar} disabled={loading}>
-        {modo === 'descargar' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
-        Descargar PDF
-      </Button>
-    </div>
+    <>
+      <div className="flex items-center gap-2 flex-wrap">
+        <Button size="sm" variant="outline" onClick={ver} disabled={loading}>
+          {modo === 'ver' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
+          Ver
+        </Button>
+        <Button size="sm" variant="outline" onClick={descargar} disabled={loading}>
+          {modo === 'descargar' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+          Descargar PDF
+        </Button>
+      </div>
+
+      {verUrl && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+          onClick={cerrarVer}
+        >
+          <div
+            className="relative w-full h-full max-w-5xl max-h-[95vh] bg-neutral-900 rounded-lg shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-white/10 bg-neutral-900">
+              <div className="text-sm font-medium text-white truncate">
+                Reporte ejecutivo — {nombre}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button size="sm" variant="outline" onClick={() => { descargar() }}>
+                  <FileDown className="h-4 w-4" /> Descargar
+                </Button>
+                <Button size="sm" variant="outline" onClick={cerrarVer}>
+                  Cerrar
+                </Button>
+              </div>
+            </div>
+            <iframe
+              src={verUrl}
+              className="flex-1 w-full bg-neutral-800"
+              title={`Reporte ejecutivo ${nombre}`}
+            />
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 

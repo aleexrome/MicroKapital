@@ -401,7 +401,21 @@ export default async function RutaDetallePage({
   const isCurrentWeek = saturday.getTime() === getSaturday(new Date()).getTime()
 
   const isCoordinador = rol === 'COORDINADOR' || rol === 'COBRADOR'
-  const isGerente     = rol === 'GERENTE' || rol === 'GERENTE_ZONAL'
+  // Observadora por sucursal (p. ej. Mesa de Control con bancaViewerBranchId)
+  // → la tratamos como GERENTE acotada a esa sucursal para que vea el
+  // desglose por coordinador. Es solo lectura — /rutas no tiene acciones
+  // mutantes, así que el rol de MC + viewer no puede tocar nada.
+  const viewerExtras = await prisma.user.findUnique({
+    where:  { id: userId },
+    select: { bancaViewerBranchId: true },
+  })
+  const viewerBranchId = viewerExtras?.bancaViewerBranchId ?? null
+  const isViewerSucursal = !!viewerBranchId && rol !== 'DIRECTOR_GENERAL'
+                                              && rol !== 'DIRECTOR_COMERCIAL'
+                                              && rol !== 'SUPER_ADMIN'
+                                              && rol !== 'GERENTE'
+                                              && rol !== 'GERENTE_ZONAL'
+  const isGerente     = rol === 'GERENTE' || rol === 'GERENTE_ZONAL' || isViewerSucursal
   // DIRECTOR_COMERCIAL se sumó al grupo que ve todas las sucursales. Antes
   // quedaba sin vista alguna y caía en el `return null` del final.
   const isDG          = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'SUPER_ADMIN'
@@ -719,11 +733,16 @@ export default async function RutaDetallePage({
     )
   }
 
-  // ── GERENTE / GERENTE_ZONAL view ──────────────────────────────────────
+  // ── GERENTE / GERENTE_ZONAL view (y observadora por sucursal) ────────
   if (isGerente) {
-    const branchIds = (session.user.zonaBranchIds as string[] | null)?.length
-      ? (session.user.zonaBranchIds as string[])
-      : branchId ? [branchId] : []
+    // Para observadoras por sucursal (MC con bancaViewerBranchId), el
+    // scope es la sucursal observada. Para GERENTE normal, su zona o
+    // branchId individual.
+    const branchIds = isViewerSucursal && viewerBranchId
+      ? [viewerBranchId]
+      : (session.user.zonaBranchIds as string[] | null)?.length
+        ? (session.user.zonaBranchIds as string[])
+        : branchId ? [branchId] : []
 
     // 1. Get users in the branch — traemos también branchId + nombre
     //    de sucursal para agrupar en la UI (GZ con varias sucursales

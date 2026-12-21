@@ -10,12 +10,21 @@ export default async function TransferenciasPage() {
 
   const { rol, companyId } = session.user
 
+  // Scope extra para DG/DC/SA cuando tienen permisoVerificarTransferBranchIds
+  // como whitelist: solo mostramos transfers de esas sucursales en la lista.
+  // Sin esto verían toda la empresa aunque no pudieran verificar nada
+  // (`puedeVerificar` sería false en todas) — UX confusa.
+  const esDireccion = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'SUPER_ADMIN'
+  const overrideBranchIds = session.user.permisoVerificarTransferBranchIds ?? []
+  const direccionRestringida = esDireccion && overrideBranchIds.length > 0
+
   const payments = await prisma.payment.findMany({
     where: {
       metodoPago: 'TRANSFER',
       loan: {
         companyId: companyId!,
         AND: [scopedLoanWhere(session.user)],
+        ...(direccionRestringida ? { branchId: { in: overrideBranchIds } } : {}),
       },
     },
     orderBy: [

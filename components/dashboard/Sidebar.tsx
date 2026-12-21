@@ -36,6 +36,7 @@ import {
   Video,
   Undo2,
   CheckCircle2,
+  Fingerprint,
 } from 'lucide-react'
 import type { BranchTreeData } from '@/types/tree'
 import { UserAvatarMenu } from '@/components/dashboard/UserAvatarMenu'
@@ -119,6 +120,17 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Historial',
     icon: <History className="h-5 w-5" />,
     roles: ['COBRADOR', 'COORDINADOR', 'GERENTE', 'GERENTE_ZONAL'],
+  },
+  {
+    // Checador de asistencia:
+    // - Personal de campo (COORDINADOR / GERENTE_ZONAL / GERENTE):
+    //   entra a /checador para checar entrada/salida.
+    // - DG / DC / SA: /checador redirige a /checador/admin con el
+    //   panel en tiempo real. Un solo item en el sidebar basta.
+    href: '/checador',
+    label: 'Checador',
+    icon: <Fingerprint className="h-5 w-5" />,
+    roles: ['COORDINADOR', 'GERENTE_ZONAL', 'GERENTE', 'DIRECTOR_GENERAL', 'DIRECTOR_COMERCIAL', 'SUPER_ADMIN'],
   },
   {
     href: '/corte-del-dia',

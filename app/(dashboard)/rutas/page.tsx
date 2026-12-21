@@ -36,6 +36,16 @@ export default async function RutasPage() {
   // ── Determine which cobradores this user can see ──────────────────────
   let cobradorIds: string[] = [userId]
 
+  // Viewer por sucursal: si el user tiene bancaViewerBranchId seteado,
+  // le damos acceso de observadora a /rutas de esa sucursal (mismo
+  // mecanismo que /banca). Caso típico: Mesa de Control que necesita
+  // ver desglose de Tenancingo II sin participar en cobranza.
+  const viewerExtras = await prisma.user.findUnique({
+    where:  { id: userId },
+    select: { bancaViewerBranchId: true },
+  })
+  const viewerBranchId = viewerExtras?.bancaViewerBranchId ?? null
+
   if (rol === 'GERENTE' || rol === 'GERENTE_ZONAL') {
     const branchIds = (session.user.zonaBranchIds as string[] | null)?.length
       ? (session.user.zonaBranchIds as string[])
@@ -54,6 +64,20 @@ export default async function RutasPage() {
     const users = await prisma.user.findMany({
       where: {
         companyId: companyId!,
+        rol: { in: ['COORDINADOR', 'COBRADOR', 'GERENTE', 'GERENTE_ZONAL'] },
+        activo: true,
+      },
+      select: { id: true },
+    })
+    cobradorIds = users.map((u) => u.id)
+  } else if (viewerBranchId) {
+    // Viewer de banca (MESA_CONTROL u otro rol) → scope a los cobradores
+    // activos de esa sucursal. Sin permisos de edición en /rutas (no hay
+    // acciones mutantes de todos modos, es puro reporte).
+    const users = await prisma.user.findMany({
+      where: {
+        companyId: companyId!,
+        branchId: viewerBranchId,
         rol: { in: ['COORDINADOR', 'COBRADOR', 'GERENTE', 'GERENTE_ZONAL'] },
         activo: true,
       },

@@ -294,8 +294,10 @@ export function Sidebar({
 
   const visibleItems = NAV_ITEMS.filter((item) => {
     // Bypass: viewers de banca ven /banca aunque su rol no esté en la
-    // lista base del item.
-    if (item.href === '/banca' && puedeVerBanca) return true
+    // lista base del item. Mismo bypass para /rutas — los observadores
+    // por sucursal (p. ej. Mesa de Control) también deben ver el
+    // desglose de rutas de la sucursal que vigilan.
+    if ((item.href === '/banca' || item.href === '/rutas') && puedeVerBanca) return true
     return item.roles.includes(userRole)
   })
   const showTree = TREE_ROLES.includes(userRole) && treeData.length > 0

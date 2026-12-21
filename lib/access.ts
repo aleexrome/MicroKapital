@@ -243,12 +243,25 @@ export function canVerifyTransfer(
   user: AccessUser,
   branch: { id: string; verificacionCentralizada: boolean },
 ): boolean {
-  // Override explicito por usuario — checa antes que las reglas de rol.
-  if (user.permisoVerificarTransferBranchIds?.includes(branch.id)) {
+  const rol = user.rol
+  const override = user.permisoVerificarTransferBranchIds ?? null
+
+  // Override: para DG/DC/SA funciona como RESTRICTIVO (whitelist). Si
+  // tienen lista no vacía, solo pueden verificar esas sucursales. Si
+  // es null, mantienen la autoridad amplia de siempre. Esto permite
+  // dar DC acceso de verificación acotado a un par de sucursales sin
+  // tocar sus otros permisos de dirección.
+  //
+  // Para GZ/GERENTE el override sigue siendo ADITIVO (suma sucursales
+  // adicionales fuera de su zona, incluyendo centralizadas si aplica).
+  // Caso real: Edgar GZ valida Veracruz Central aunque sea centralizada.
+  if (override?.includes(branch.id)) {
     return true
   }
-  const rol = user.rol
   if (rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'SUPER_ADMIN') {
+    // Si tiene restricción explícita y la sucursal no está en la lista,
+    // bloqueamos; si no hay restricción, autoridad plena.
+    if (override && override.length > 0) return false
     return true
   }
   if (rol === 'MESA_CONTROL') {

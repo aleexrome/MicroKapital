@@ -38,18 +38,26 @@ export async function POST(req: NextRequest) {
 
   const { paymentId } = parsed.data
 
-  // Scope de sucursal — GZ/GERENTE solo verifica en su zona; además
-  // quedan bloqueados en sucursales con verificacionCentralizada=true.
-  // Override: si el usuario tiene permisoVerificarTransferBranchIds, esas
-  // sucursales se suman al scope (aunque su rol/zona no las incluyera).
+  // Scope de sucursal:
+  // - GZ/GERENTE: solo en su zona (bloqueados en centralizadas).
+  // - DG/DC/SA: por default toda la empresa; pero si tienen la lista
+  //   `permisoVerificarTransferBranchIds`, se interpreta como
+  //   RESTRICTIVA (whitelist) — solo esas sucursales. Esto permite
+  //   seccionar la autoridad de un DC a 2-3 sucursales sin tocar sus
+  //   otros permisos de dirección.
+  // - Override para GZ/GERENTE sigue siendo ADITIVO (suma zonas
+  //   adicionales).
   const branchScope: Record<string, unknown> = {}
   const overrideBranchIds = session.user.permisoVerificarTransferBranchIds ?? []
+  const esDireccion = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'SUPER_ADMIN'
   if (rol === 'GERENTE' || rol === 'GERENTE_ZONAL') {
     const zonaIds = session.user.zonaBranchIds?.length
       ? session.user.zonaBranchIds
       : session.user.branchId ? [session.user.branchId] : []
     const branchIds = Array.from(new Set([...zonaIds, ...overrideBranchIds]))
     if (branchIds.length) branchScope.branchId = { in: branchIds }
+  } else if (esDireccion && overrideBranchIds.length > 0) {
+    branchScope.branchId = { in: overrideBranchIds }
   }
 
   const payment = await prisma.payment.findFirst({
@@ -90,6 +98,14 @@ export async function POST(req: NextRequest) {
   if (rol === 'MESA_CONTROL' && !payment.loan.branch.verificacionCentralizada) {
     return NextResponse.json({
       error: 'Esta sucursal la verifica el Gerente Zonal, no Mesa de Control.',
+    }, { status: 403 })
+  }
+  // DG/DC/SA restringidos por override: si la sucursal no está en la
+  // lista permitida, rechazamos aquí (el findFirst de arriba ya filtró,
+  // pero este check extra deja el mensaje claro si algún camino lo omite).
+  if (esDireccion && overrideBranchIds.length > 0 && !overrideBranchIds.includes(payment.loan.branch.id)) {
+    return NextResponse.json({
+      error: 'Tu acceso de verificación de transferencias está limitado a sucursales específicas que no incluyen esta.',
     }, { status: 403 })
   }
 

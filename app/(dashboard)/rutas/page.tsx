@@ -47,19 +47,26 @@ export default async function RutasPage() {
   const viewerBranchId = viewerExtras?.bancaViewerBranchId ?? null
 
   if (rol === 'GERENTE' || rol === 'GERENTE_ZONAL') {
-    const branchIds = (session.user.zonaBranchIds as string[] | null)?.length
-      ? (session.user.zonaBranchIds as string[])
-      : branchId ? [branchId] : []
-    const users = await prisma.user.findMany({
-      where: {
-        companyId: companyId!,
-        branchId: { in: branchIds },
-        rol: { in: ['COORDINADOR', 'COBRADOR', 'GERENTE', 'GERENTE_ZONAL'] },
-        activo: true,
-      },
-      select: { id: true },
-    })
-    cobradorIds = Array.from(new Set([userId, ...users.map((u) => u.id)]))
+    // Modo cartera por jerarquía: scope = self + subordinados (ignora
+    // la zona). Mantiene al GZ enfocado en los coords que realmente
+    // supervisa aunque estén en sucursales distintas.
+    if (session.user.carteraPorJerarquia) {
+      cobradorIds = [userId, ...(session.user.subordinadosIds ?? [])]
+    } else {
+      const branchIds = (session.user.zonaBranchIds as string[] | null)?.length
+        ? (session.user.zonaBranchIds as string[])
+        : branchId ? [branchId] : []
+      const users = await prisma.user.findMany({
+        where: {
+          companyId: companyId!,
+          branchId: { in: branchIds },
+          rol: { in: ['COORDINADOR', 'COBRADOR', 'GERENTE', 'GERENTE_ZONAL'] },
+          activo: true,
+        },
+        select: { id: true },
+      })
+      cobradorIds = Array.from(new Set([userId, ...users.map((u) => u.id)]))
+    }
   } else if (rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'SUPER_ADMIN') {
     const users = await prisma.user.findMany({
       where: {

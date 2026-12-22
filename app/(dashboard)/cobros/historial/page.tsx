@@ -68,14 +68,22 @@ export default async function HistorialCobrosPage() {
   const loanScope: Prisma.LoanWhereInput = { companyId: companyId! }
   if (isDirector && rol !== 'SUPER_ADMIN' && userBranchId) {
     loanScope.branchId = userBranchId
-  } else if (rol === 'GERENTE_ZONAL') {
-    const zoneIds = session.user.zonaBranchIds
-    if (zoneIds?.length) loanScope.branchId = { in: zoneIds }
-  } else if (rol === 'GERENTE') {
-    const branchIds = session.user.zonaBranchIds?.length
-      ? session.user.zonaBranchIds
-      : userBranchId ? [userBranchId] : null
-    if (branchIds?.length) loanScope.branchId = { in: branchIds }
+  } else if (rol === 'GERENTE_ZONAL' || rol === 'GERENTE') {
+    // Modo cartera por jerarquía: scope por cobradores subordinados
+    // (self + los que tiene a cargo), sin tocar sucursal.
+    if (session.user.carteraPorJerarquia) {
+      loanScope.cobradorId = {
+        in: [userId, ...(session.user.subordinadosIds ?? [])],
+      }
+    } else if (rol === 'GERENTE_ZONAL') {
+      const zoneIds = session.user.zonaBranchIds
+      if (zoneIds?.length) loanScope.branchId = { in: zoneIds }
+    } else {
+      const branchIds = session.user.zonaBranchIds?.length
+        ? session.user.zonaBranchIds
+        : userBranchId ? [userBranchId] : null
+      if (branchIds?.length) loanScope.branchId = { in: branchIds }
+    }
   } else if (isCoordinador) {
     loanScope.cobradorId = userId
   }

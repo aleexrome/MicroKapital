@@ -735,25 +735,38 @@ export default async function RutaDetallePage({
 
   // ── GERENTE / GERENTE_ZONAL view (y observadora por sucursal) ────────
   if (isGerente) {
+    // Modo cartera por jerarquía (p.ej. Adriana que supervisa solo a
+    // Abraham): el conjunto de coordinadores visibles no sale de la
+    // zona, sale de `gerenteId → self`. Así no vemos a los demás
+    // coords de la misma sucursal.
+    const esJerarquia = !!session.user.carteraPorJerarquia
+    const subordinadosIds = session.user.subordinadosIds ?? []
+
     // Para observadoras por sucursal (MC con bancaViewerBranchId), el
-    // scope es la sucursal observada. Para GERENTE normal, su zona o
-    // branchId individual.
+    // scope es la sucursal observada. Para GERENTE normal en modo
+    // zonal, su zona o branchId individual.
     const branchIds = isViewerSucursal && viewerBranchId
       ? [viewerBranchId]
       : (session.user.zonaBranchIds as string[] | null)?.length
         ? (session.user.zonaBranchIds as string[])
         : branchId ? [branchId] : []
 
-    // 1. Get users in the branch — traemos también branchId + nombre
+    // 1. Get users in scope — traemos también branchId + nombre
     //    de sucursal para agrupar en la UI (GZ con varias sucursales
     //    quiere ver sus coord separados por sucursal, no en lista plana).
+    const usuariosWhere: Record<string, unknown> = {
+      companyId: companyId!,
+      rol: { in: ['COORDINADOR', 'COBRADOR', 'GERENTE', 'GERENTE_ZONAL'] },
+      activo: true,
+    }
+    if (esJerarquia) {
+      // Solo él + sus subordinados por jerarquía.
+      usuariosWhere.id = { in: [userId, ...subordinadosIds] }
+    } else {
+      usuariosWhere.branchId = { in: branchIds }
+    }
     const usuarios = await prisma.user.findMany({
-      where: {
-        companyId: companyId!,
-        branchId: { in: branchIds },
-        rol: { in: ['COORDINADOR', 'COBRADOR', 'GERENTE', 'GERENTE_ZONAL'] },
-        activo: true,
-      },
+      where: usuariosWhere,
       select: {
         id: true, nombre: true, rol: true, fotoPerfilUrl: true,
         branchId: true,

@@ -18,6 +18,27 @@ export interface AccessUser {
    *  centralizada y normalmente le tocaria a Mesa de Control). Suma;
    *  no le quita permiso a nadie mas. */
   permisoVerificarTransferBranchIds?: string[] | null
+  /** Modo de cartera para GZ / GERENTE: cuando true, el scope se arma
+   *  con la lista de coordinadores subordinados (gerenteId → self) en
+   *  lugar de las sucursales. Ignora zonaBranchIds. */
+  carteraPorJerarquia?: boolean
+  /** IDs de los coordinadores subordinados (gerenteId = self, activos).
+   *  Precargado en session.ts solo cuando `carteraPorJerarquia` = true
+   *  para no pagar la query en cada scope. */
+  subordinadosIds?: string[] | null
+}
+
+/**
+ * Para GZ/GERENTE con carteraPorJerarquia=true, construye la lista de
+ * cobradores cuyas carteras ve: él mismo + sus subordinados por
+ * jerarquía. Fail-closed si no tiene subordinados y no se ve a sí
+ * mismo como cobrador tampoco (caso improbable).
+ */
+function cobradorIdsJerarquia(user: AccessUser): string[] {
+  const ids = new Set<string>()
+  ids.add(user.id)
+  for (const s of user.subordinadosIds ?? []) ids.add(s)
+  return Array.from(ids)
 }
 
 /**
@@ -61,6 +82,9 @@ export function scopedClientWhere(user: AccessUser): Prisma.ClientWhereInput {
   }
 
   if (rol === 'GERENTE') {
+    if (user.carteraPorJerarquia) {
+      return { cobradorId: { in: cobradorIdsJerarquia(user) } }
+    }
     const branchIds = zonaBranchIds?.length
       ? zonaBranchIds
       : branchId
@@ -76,6 +100,9 @@ export function scopedClientWhere(user: AccessUser): Prisma.ClientWhereInput {
   }
 
   if (rol === 'GERENTE_ZONAL') {
+    if (user.carteraPorJerarquia) {
+      return { cobradorId: { in: cobradorIdsJerarquia(user) } }
+    }
     // Fallback a `branchId` cuando `zonaBranchIds` viene vacío/null.
     // Es indispensable: el `authorize()` actual aplica
     // `Array.isArray(user.zonaBranchIds)` y devuelve `null` si Prisma
@@ -114,6 +141,9 @@ export function scopedCashRegisterWhere(user: AccessUser): Prisma.CashRegisterWh
   }
 
   if (rol === 'GERENTE') {
+    if (user.carteraPorJerarquia) {
+      return { cobradorId: { in: cobradorIdsJerarquia(user) } }
+    }
     const branchIds = zonaBranchIds?.length
       ? zonaBranchIds
       : branchId
@@ -129,6 +159,9 @@ export function scopedCashRegisterWhere(user: AccessUser): Prisma.CashRegisterWh
   }
 
   if (rol === 'GERENTE_ZONAL') {
+    if (user.carteraPorJerarquia) {
+      return { cobradorId: { in: cobradorIdsJerarquia(user) } }
+    }
     const zoneIds = zonaBranchIds?.length
       ? zonaBranchIds
       : branchId
@@ -157,6 +190,9 @@ export function scopedLoanWhere(user: AccessUser): Prisma.LoanWhereInput {
   }
 
   if (rol === 'GERENTE') {
+    if (user.carteraPorJerarquia) {
+      return { cobradorId: { in: cobradorIdsJerarquia(user) } }
+    }
     const branchIds = zonaBranchIds?.length
       ? zonaBranchIds
       : branchId
@@ -172,6 +208,9 @@ export function scopedLoanWhere(user: AccessUser): Prisma.LoanWhereInput {
   }
 
   if (rol === 'GERENTE_ZONAL') {
+    if (user.carteraPorJerarquia) {
+      return { cobradorId: { in: cobradorIdsJerarquia(user) } }
+    }
     // Mismo fallback que en `scopedClientWhere` — ver comentario allá.
     const zoneIds = zonaBranchIds?.length
       ? zonaBranchIds

@@ -258,13 +258,19 @@ export default async function DashboardPage({
           orderBy: { nombre: 'asc' },
         })
       : Promise.resolve([]),
-    isGerente && gerenteBranchIds.length > 0
+    isGerente && (gerenteBranchIds.length > 0 || session.user.carteraPorJerarquia)
       ? prisma.user.findMany({
           where: {
             companyId: companyId!,
             rol: { in: ['COORDINADOR' as UserRole, 'COBRADOR' as UserRole] },
             activo: true,
-            branchId: { in: gerenteBranchIds },
+            // En modo cartera por jerarquía el breakdown por coordinador
+            // solo cubre a sus subordinados (ignora la zona), para que la
+            // tarjeta "Coordinadores" en el dashboard concuerde con el
+            // scope del resto de los KPIs.
+            ...(session.user.carteraPorJerarquia
+              ? { id: { in: session.user.subordinadosIds ?? [] } }
+              : { branchId: { in: gerenteBranchIds } }),
           },
           select: {
             id: true,

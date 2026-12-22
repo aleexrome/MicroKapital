@@ -315,6 +315,15 @@ model User {
   // Control la validaria). Suma; no le quita permiso a nadie mas.
   permisoVerificarTransferBranchIds Json?
 
+  // Cartera por jerarquía (GZ / GERENTE): cuando es true, el scope de
+  // clientes / préstamos / caja se construye con la lista de
+  // coordinadores subordinados (via `gerenteId`) en lugar de
+  // `zonaBranchIds`. Útil cuando un GZ supervisa SOLO a algunos coords
+  // de una sucursal mixta — p.ej. Adriana que solo debe ver sus
+  // clientes y los de Abraham, no los demás coords de Tenancingo II.
+  // Default false = modo zonal clásico.
+  carteraPorJerarquia Boolean @default(false)
+
   clientsManaged              Client[]                    @relation("CobradoresClientes")
   clientsHeredadosDe          Client[]                    @relation("HeredadoDeCoordinador")
   clientUser                  Client?                     @relation("ClienteUsuario")

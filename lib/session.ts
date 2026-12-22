@@ -21,6 +21,13 @@ export interface SessionUser {
    *  transferencias (ademas de las que le da rol + zona). Se refresca
    *  desde BD en cada request. */
   permisoVerificarTransferBranchIds?: string[] | null
+  /** Cartera por jerarquía (GZ/GERENTE): cuando true, el scope se
+   *  construye con la lista de coordinadores subordinados en lugar de
+   *  sucursales. Ver `lib/access.ts`. */
+  carteraPorJerarquia?: boolean
+  /** IDs de coordinadores subordinados (gerenteId = self, activos).
+   *  Solo precargado cuando `carteraPorJerarquia` = true. */
+  subordinadosIds?: string[] | null
 }
 
 export interface AppSession {
@@ -65,6 +72,8 @@ async function _getSession(): Promise<AppSession | null> {
       permisoAplicarPagos: boolean
       permisoVerificarTransferBranchIds: unknown
       activo: boolean
+      carteraPorJerarquia: boolean
+      coordinadores?: { id: string }[]
     } | null = null
     try {
       fresh = await prisma.user.findUnique({
@@ -76,6 +85,11 @@ async function _getSession(): Promise<AppSession | null> {
           permisoAplicarPagos: true,
           permisoVerificarTransferBranchIds: true,
           activo: true,
+          carteraPorJerarquia: true,
+          // Solo necesitamos la lista cuando el scope la usa. Prisma
+          // trae el array igual pero vacío si el user no tiene
+          // subordinados, lo cual es ignorable.
+          coordinadores: { where: { activo: true }, select: { id: true } },
         },
       })
     } catch {
@@ -104,6 +118,10 @@ async function _getSession(): Promise<AppSession | null> {
           ? (Array.isArray(fresh.permisoVerificarTransferBranchIds)
               ? (fresh.permisoVerificarTransferBranchIds as string[])
               : null)
+          : null,
+        carteraPorJerarquia: fresh?.carteraPorJerarquia ?? false,
+        subordinadosIds: fresh?.carteraPorJerarquia
+          ? (fresh.coordinadores ?? []).map((c) => c.id)
           : null,
       },
     }

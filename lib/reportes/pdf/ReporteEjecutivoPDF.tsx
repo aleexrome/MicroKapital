@@ -279,39 +279,102 @@ export function ReporteEjecutivoPDF({ sucursal, empresa, semanaInicio, semanaFin
               <Text>Bajo (&lt;60)</Text>
             </View>
 
-            {/* Detalle de pagos pendientes por coordinador */}
-            {sucursal.coordinadores.filter((c) => c.pagosPendientes.length > 0).length > 0 && (
+            {/* Detalle de pagos pendientes + cobrado hoy + por validar
+                por coordinador. Un coord aparece si tiene al menos una
+                de las tres cosas. */}
+            {sucursal.coordinadores.filter((c) =>
+              c.pagosPendientes.length > 0 ||
+              c.cobradosHoyLista.length > 0 ||
+              c.transferPendientesValidar.length > 0
+            ).length > 0 && (
               <>
-                <Text style={styles.sectionTitle} break>Pagos pendientes de recuperar esta semana</Text>
+                <Text style={styles.sectionTitle} break>Detalle por coordinador</Text>
                 {sucursal.coordinadores
-                  .filter((c) => c.pagosPendientes.length > 0)
+                  .filter((c) =>
+                    c.pagosPendientes.length > 0 ||
+                    c.cobradosHoyLista.length > 0 ||
+                    c.transferPendientesValidar.length > 0
+                  )
                   .map((c) => (
                     <View key={c.cobradorId} style={styles.detalleBlock} wrap={false}>
-                      <Text style={styles.detalleHead}>
-                        {c.nombre}  —  {c.pagosPendientes.length} pagos  —  {money(c.pagosPendientesTotal)}
-                      </Text>
-                      <View style={[styles.pendienteRow, { fontFamily: 'Helvetica-Bold' }]}>
-                        <Text style={[styles.pendienteCell, { flex: 3 }]}>Cliente</Text>
-                        <Text style={[styles.pendienteCell, { flex: 1 }]}>Pago</Text>
-                        <Text style={[styles.pendienteCell, { flex: 1.5 }]}>Vence</Text>
-                        <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right' }]}>Esperado</Text>
-                        <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right' }]}>Pagado</Text>
-                        <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right', color: COLORS.rojo }]}>Pendiente</Text>
-                      </View>
-                      {c.pagosPendientes.map((p) => (
-                        <View key={p.scheduleId} style={styles.pendienteRow}>
-                          <Text style={[styles.pendienteCell, { flex: 3 }]}>{p.clienteNombre}</Text>
-                          <Text style={[styles.pendienteCell, { flex: 1 }]}>#{p.numeroPago}</Text>
-                          <Text style={[styles.pendienteCell, { flex: 1.5 }]}>
-                            {new Date(p.fechaVencimiento).toLocaleDateString('es-MX', { weekday: 'short', day: '2-digit' })}
+                      <Text style={styles.detalleHead}>{c.nombre}</Text>
+
+                      {/* Pendientes de recuperar (rojo) */}
+                      {c.pagosPendientes.length > 0 && (
+                        <>
+                          <Text style={{ fontSize: 8, color: COLORS.rojo, fontFamily: 'Helvetica-Bold', marginTop: 4 }}>
+                            Pendientes de recuperar — {c.pagosPendientes.length} pagos · {money(c.pagosPendientesTotal)}
                           </Text>
-                          <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right' }]}>{money(p.montoEsperado)}</Text>
-                          <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right' }]}>{money(p.montoPagado)}</Text>
-                          <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right', color: COLORS.rojo, fontFamily: 'Helvetica-Bold' }]}>
-                            {money(p.pendiente)}
+                          <View style={[styles.pendienteRow, { fontFamily: 'Helvetica-Bold' }]}>
+                            <Text style={[styles.pendienteCell, { flex: 3 }]}>Cliente</Text>
+                            <Text style={[styles.pendienteCell, { flex: 1 }]}>Pago</Text>
+                            <Text style={[styles.pendienteCell, { flex: 1.5 }]}>Vence</Text>
+                            <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right' }]}>Esperado</Text>
+                            <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right' }]}>Pagado</Text>
+                            <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right', color: COLORS.rojo }]}>Pendiente</Text>
+                          </View>
+                          {c.pagosPendientes.map((p) => (
+                            <View key={p.scheduleId} style={styles.pendienteRow}>
+                              <Text style={[styles.pendienteCell, { flex: 3 }]}>{p.clienteNombre}</Text>
+                              <Text style={[styles.pendienteCell, { flex: 1 }]}>#{p.numeroPago}</Text>
+                              <Text style={[styles.pendienteCell, { flex: 1.5 }]}>
+                                {new Date(p.fechaVencimiento).toLocaleDateString('es-MX', { weekday: 'short', day: '2-digit' })}
+                              </Text>
+                              <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right' }]}>{money(p.montoEsperado)}</Text>
+                              <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right' }]}>{money(p.montoPagado)}</Text>
+                              <Text style={[styles.pendienteCell, { flex: 1.5, textAlign: 'right', color: COLORS.rojo, fontFamily: 'Helvetica-Bold' }]}>
+                                {money(p.pendiente)}
+                              </Text>
+                            </View>
+                          ))}
+                        </>
+                      )}
+
+                      {/* Cobrados hoy (verde) */}
+                      {c.cobradosHoyLista.length > 0 && (
+                        <>
+                          <Text style={{ fontSize: 8, color: COLORS.verde, fontFamily: 'Helvetica-Bold', marginTop: 6 }}>
+                            Cobrados hoy — {c.cobradosHoyLista.length} clientes · {money(c.cobradosHoyTotal)}
                           </Text>
-                        </View>
-                      ))}
+                          <View style={[styles.pendienteRow, { fontFamily: 'Helvetica-Bold' }]}>
+                            <Text style={[styles.pendienteCell, { flex: 4 }]}>Cliente</Text>
+                            <Text style={[styles.pendienteCell, { flex: 1, textAlign: 'right' }]}>Pagos</Text>
+                            <Text style={[styles.pendienteCell, { flex: 2, textAlign: 'right', color: COLORS.verde }]}>Monto</Text>
+                          </View>
+                          {c.cobradosHoyLista.map((p) => (
+                            <View key={p.clienteNombre} style={styles.pendienteRow}>
+                              <Text style={[styles.pendienteCell, { flex: 4 }]}>{p.clienteNombre}</Text>
+                              <Text style={[styles.pendienteCell, { flex: 1, textAlign: 'right' }]}>{p.pagos}</Text>
+                              <Text style={[styles.pendienteCell, { flex: 2, textAlign: 'right', color: COLORS.verde, fontFamily: 'Helvetica-Bold' }]}>
+                                {money(p.monto)}
+                              </Text>
+                            </View>
+                          ))}
+                        </>
+                      )}
+
+                      {/* Transfers pendientes de validar (amarillo) */}
+                      {c.transferPendientesValidar.length > 0 && (
+                        <>
+                          <Text style={{ fontSize: 8, color: COLORS.amarillo, fontFamily: 'Helvetica-Bold', marginTop: 6 }}>
+                            Pendientes por validar — {c.transferPendientesValidar.length} clientes · {money(c.transferPendientesValidarTotal)}
+                          </Text>
+                          <View style={[styles.pendienteRow, { fontFamily: 'Helvetica-Bold' }]}>
+                            <Text style={[styles.pendienteCell, { flex: 4 }]}>Cliente</Text>
+                            <Text style={[styles.pendienteCell, { flex: 1, textAlign: 'right' }]}>Transfs</Text>
+                            <Text style={[styles.pendienteCell, { flex: 2, textAlign: 'right', color: COLORS.amarillo }]}>Monto</Text>
+                          </View>
+                          {c.transferPendientesValidar.map((p) => (
+                            <View key={p.clienteNombre} style={styles.pendienteRow}>
+                              <Text style={[styles.pendienteCell, { flex: 4 }]}>{p.clienteNombre}</Text>
+                              <Text style={[styles.pendienteCell, { flex: 1, textAlign: 'right' }]}>{p.pagos}</Text>
+                              <Text style={[styles.pendienteCell, { flex: 2, textAlign: 'right', color: COLORS.amarillo, fontFamily: 'Helvetica-Bold' }]}>
+                                {money(p.monto)}
+                              </Text>
+                            </View>
+                          ))}
+                        </>
+                      )}
                     </View>
                   ))}
               </>

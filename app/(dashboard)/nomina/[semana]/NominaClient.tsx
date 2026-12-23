@@ -188,8 +188,18 @@ export function NominaClient(props: Props) {
           <p className="text-sm text-muted-foreground">{semanaLabel}</p>
         </div>
 
-        {/* Navegación de semana */}
-        <div className="flex items-center gap-2">
+        {/* Acciones de la semana: agregar descuento + navegación */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {puedeGestionarIncidencias && (
+            <Button
+              size="sm"
+              variant="destructive"
+              className="gap-1"
+              onClick={() => setModalIncidencia({ userId: null })}
+            >
+              <Plus className="h-3 w-3" /> Descuento por incidencia
+            </Button>
+          )}
           <Button asChild variant="outline" size="sm">
             <Link href={`/nomina/${semanaAnteriorId}`}>
               <ArrowLeft className="h-3 w-3 mr-1" /> Anterior
@@ -241,29 +251,17 @@ export function NominaClient(props: Props) {
             <CardTitle className="text-base">
               {vistaCompleta ? 'Desglose por empleado' : 'Mi desglose'}
             </CardTitle>
-            <div className="flex items-center gap-2 flex-wrap">
-              {puedeGestionarIncidencias && (
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  className="gap-1"
-                  onClick={() => setModalIncidencia({ userId: null })}
-                >
-                  <Plus className="h-3 w-3" /> Agregar descuento por incidencia
-                </Button>
-              )}
-              {vistaCompleta && (
-                <div className="relative w-full sm:max-w-xs">
-                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Buscar por nombre, sucursal..."
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    className="pl-9"
-                  />
-                </div>
-              )}
-            </div>
+            {vistaCompleta && (
+              <div className="relative w-full sm:max-w-xs">
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Buscar por nombre, sucursal..."
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+            )}
           </div>
         </CardHeader>
         <CardContent>

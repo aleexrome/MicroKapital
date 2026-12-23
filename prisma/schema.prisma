@@ -142,6 +142,7 @@ model Company {
   withdrawals            BranchWithdrawal[]
   moraCobros             MoraCobro[]
   nominaEsquemaOverrides NominaEsquemaOverride[]
+  nominaIncidencias      NominaIncidencia[]
   metricSnapshots        MetricSnapshot[]
   checadas               Checada[]
 }
@@ -357,6 +358,8 @@ model User {
   withdrawalsCreated          BranchWithdrawal[]          @relation("BranchWithdrawalsCreated")
   morasGeneradas              MoraCobro[]                 @relation("MorasGeneradas")
   nominaEsquemaOverrides      NominaEsquemaOverride[]     @relation("NominaEsquemaOverrides")
+  nominaIncidenciasDe         NominaIncidencia[]          @relation("NominaIncidenciasDe")
+  nominaIncidenciasCreadas    NominaIncidencia[]          @relation("NominaIncidenciasCreadas")
   checadas                    Checada[]
 
   @@unique([companyId, email])
@@ -1213,6 +1216,32 @@ model NominaEsquemaOverride {
 
   @@unique([userId, semanaSabado])
   @@index([companyId, semanaSabado])
+}
+
+/// Descuentos por incidencia que se restan del total semanal de nómina
+/// de un empleado. Se usan, p.ej., para penalizar incumplimientos de
+/// protocolo detectados por Dirección (coord leyendo el guion de
+/// activación por el cliente, etc.). Solo DG/DC/SA pueden crear y
+/// eliminar. Cada incidencia carga un monto fijo (default $50) y un
+/// motivo de texto libre. El total de la semana para el usuario resta
+/// `SUM(monto)` de sus incidencias de esa semana.
+model NominaIncidencia {
+  id           String   @id @default(uuid())
+  companyId    String
+  company      Company  @relation(fields: [companyId], references: [id])
+  userId       String
+  user         User     @relation("NominaIncidenciasDe", fields: [userId], references: [id])
+  // Sábado UTC de la semana MK (sáb→vie), mismo id que el resto del
+  // módulo de nómina. Una incidencia pertenece a una sola semana.
+  semanaSabado DateTime @db.Date
+  motivo       String
+  monto        Decimal  @default(50.00) @db.Decimal(10, 2)
+  creadoPorId  String
+  creadoPor    User     @relation("NominaIncidenciasCreadas", fields: [creadoPorId], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([companyId, semanaSabado])
+  @@index([userId, semanaSabado])
 }
 
 // ─────────────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import { loanNotDeletedWhere } from '@/lib/access'
 import { inicioSemanaMk } from '@/lib/timezone'
 import { SucursalChips } from './SucursalChips'
 import { AsesorFilter } from './AsesorFilter'
+import { MoraFilter } from './MoraFilter'
 import { getScoreFromOverdue } from '@/lib/score-calculator'
 import { isOverdue } from '@/lib/schedule'
 
@@ -44,6 +45,27 @@ function diasSinColor(dias: number): string {
   if (dias <= 14) return 'text-emerald-400'
   if (dias <= 30) return 'text-amber-400'
   return 'text-rose-400'
+}
+
+/**
+ * Celda de la columna "Mora" en Renovación anticipada y Próximos.
+ * - Sin mora: guión gris.
+ * - Con mora: días en rojo/ámbar según severidad + # de cuotas vencidas
+ *   como subtítulo. El tooltip explica "desde cuota vencida más antigua".
+ */
+function MoraCell({ dias, cuotas }: { dias: number | null; cuotas: number }) {
+  if (dias === null) {
+    return <span className="text-muted-foreground text-xs">—</span>
+  }
+  const color = dias >= 30 ? 'text-rose-400' : dias >= 7 ? 'text-amber-400' : 'text-amber-300'
+  return (
+    <div className="inline-flex flex-col items-center leading-tight" title="Días desde la cuota vencida más antigua">
+      <span className={`font-semibold tabular-nums ${color}`}>{dias} d</span>
+      <span className="text-[10px] text-muted-foreground tabular-nums">
+        {cuotas} cuota{cuotas === 1 ? '' : 's'}
+      </span>
+    </div>
+  )
 }
 
 type GrupoCoord<T> = {
@@ -92,10 +114,12 @@ function slug(nombre: string): string {
   return nombre.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-')
 }
 
+type MoraFiltro = 'todos' | 'al_corriente' | 'con_mora'
+
 export default async function RenovacionesPage({
   searchParams,
 }: {
-  searchParams?: { asesor?: string }
+  searchParams?: { asesor?: string; mora?: string }
 }) {
   const session = await getSession()
   if (!session?.user) redirect('/login')
@@ -106,6 +130,10 @@ export default async function RenovacionesPage({
   if (!companyId) redirect('/dashboard')
 
   const asesorFiltro = searchParams?.asesor?.trim() || null
+  const moraFiltroRaw = searchParams?.mora?.trim() ?? 'todos'
+  const moraFiltro: MoraFiltro = (moraFiltroRaw === 'al_corriente' || moraFiltroRaw === 'con_mora')
+    ? moraFiltroRaw
+    : 'todos'
 
   const hoy = new Date()
   const hace7Dias = new Date(hoy.getTime() - 7 * 24 * 60 * 60 * 1000)
@@ -145,6 +173,7 @@ export default async function RenovacionesPage({
     telefono:       string | null
     score:          number
     overdueCount:   number
+    diasEnMora:     number | null  // null si está al corriente
     clientId:       string
     branchId:       string
     branchNombre:   string
@@ -175,7 +204,22 @@ export default async function RenovacionesPage({
     // y confundía: la ficha dice "x/12" y aquí decía "x/10".
     const totalCuotas = l.schedule.length
 
-    const overdueCount = l.schedule.filter((s) => isOverdue(s)).length
+    const vencidas = l.schedule.filter((s) => isOverdue(s))
+    const overdueCount = vencidas.length
+    // Días en mora = (hoy - cuota vencida más antigua). Null si al corriente.
+    // Usamos la fecha de vencimiento más vieja de las cuotas marcadas
+    // como vencidas (ya sea por estado OVERDUE, PARTIAL, o PENDING
+    // pasadas de fecha — isOverdue cubre los 3 casos).
+    const diasEnMora = vencidas.length > 0
+      ? Math.max(
+          0,
+          Math.floor(
+            (hoy.getTime() -
+              Math.min(...vencidas.map((s) => new Date(s.fechaVencimiento).getTime()))
+            ) / (24 * 60 * 60 * 1000)
+          ),
+        )
+      : null
     const base = {
       loanId:         l.id,
       tipo:           l.tipo,
@@ -183,6 +227,7 @@ export default async function RenovacionesPage({
       telefono:       l.client.telefono,
       score:          l.client.score,
       overdueCount,
+      diasEnMora,
       clientId:       l.client.id,
       branchId:       l.branch.id,
       branchNombre:   l.branch.nombre,
@@ -367,17 +412,29 @@ export default async function RenovacionesPage({
   const asesoresDisponibles = Array.from(asesoresMap.values())
     .sort((a, b) => b.count - a.count || a.nombre.localeCompare(b.nombre))
 
-  // Filtro por asesor: si viene `?asesor=<id>`, recortamos las listas
-  // agrupadas a sus coordinadores. Mantenemos las sucursales que
-  // queden con al menos una fila.
-  function filtrarPorAsesor<T extends { cobradorId: string }>(
+  // Filtros combinados:
+  //  - `?asesor=<id>`: recorta a un solo coordinador.
+  //  - `?mora=al_corriente|con_mora`: recorta por estado de mora.
+  // El filtro de mora aplica solo a las secciones que tienen cuotas
+  // vencidas (renovación anticipada, próximos). Las secciones de
+  // reactivación (clientes liquidados) no tienen mora por definición
+  // — su `rowsMatchMora` queda "pasa siempre".
+  function filtrarVista<T extends { cobradorId: string }>(
     grupos: GrupoSucursal<T>[],
+    rowMatchMora: (row: T) => boolean = () => true,
   ): GrupoSucursal<T>[] {
-    if (!asesorFiltro) return grupos
+    const necesitaFiltro = !!asesorFiltro || moraFiltro !== 'todos'
+    if (!necesitaFiltro) return grupos
     return grupos
       .map((suc) => ({
         ...suc,
-        coords: suc.coords.filter((c) => c.cobradorId === asesorFiltro),
+        coords: suc.coords
+          .filter((c) => !asesorFiltro || c.cobradorId === asesorFiltro)
+          .map((c) => ({
+            ...c,
+            rows: c.rows.filter((r) => rowMatchMora(r)),
+          }))
+          .filter((c) => c.rows.length > 0),
       }))
       .filter((suc) => suc.coords.length > 0)
       .map((suc) => ({
@@ -386,11 +443,17 @@ export default async function RenovacionesPage({
       }))
   }
 
-  const renovacionesVista = filtrarPorAsesor(renovacionesPorSucursal)
-  const proximosVista     = filtrarPorAsesor(proximosPorSucursal)
-  const recienVista       = filtrarPorAsesor(recienLiquidadasPorSucursal)
-  const noRenovVista      = filtrarPorAsesor(noRenovadosRecientesPorSucursal)
-  const largasVista       = filtrarPorAsesor(reactivacionesLargasPorSucursal)
+  const moraMatcher = (r: { diasEnMora: number | null }) => {
+    if (moraFiltro === 'al_corriente') return r.diasEnMora === null
+    if (moraFiltro === 'con_mora') return r.diasEnMora !== null
+    return true
+  }
+
+  const renovacionesVista = filtrarVista(renovacionesPorSucursal, moraMatcher)
+  const proximosVista     = filtrarVista(proximosPorSucursal, moraMatcher)
+  const recienVista       = filtrarVista(recienLiquidadasPorSucursal)
+  const noRenovVista      = filtrarVista(noRenovadosRecientesPorSucursal)
+  const largasVista       = filtrarVista(reactivacionesLargasPorSucursal)
 
   const contar = <T,>(gs: GrupoSucursal<T>[]) => gs.reduce((s, g) => s + g.totalRows, 0)
   const countRenov    = contar(renovacionesVista)
@@ -426,6 +489,7 @@ export default async function RenovacionesPage({
           innecesario). */}
       <div className="space-y-3">
         <AsesorFilter asesores={asesoresDisponibles} value={asesorFiltro} />
+        <MoraFilter value={moraFiltro} />
         <SucursalChips sucursales={todasSucursales} />
       </div>
 
@@ -591,7 +655,7 @@ function SucursalShell({
   )
 }
 
-function SucursalesRenovacion({ grupos, aplanarCoord = false }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; excedente: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[]; aplanarCoord?: boolean }) {
+function SucursalesRenovacion({ grupos, aplanarCoord = false }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; diasEnMora: number | null; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; excedente: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[]; aplanarCoord?: boolean }) {
   if (grupos.length === 0) {
     return (
       <Card className="p-6 text-center text-sm text-muted-foreground">
@@ -616,6 +680,7 @@ function SucursalesRenovacion({ grupos, aplanarCoord = false }: { grupos: GrupoS
                         <th className="text-left px-3 py-1.5 font-medium">Tipo</th>
                         <th className="text-right px-3 py-1.5 font-medium">Capital</th>
                         <th className="text-center px-3 py-1.5 font-medium">Pagos</th>
+                        <th className="text-center px-3 py-1.5 font-medium">Mora</th>
                         <th className="text-left px-3 py-1.5 font-medium">Teléfono</th>
                         <th className="px-3 py-1.5 w-24" />
                       </tr>
@@ -650,6 +715,9 @@ function SucursalesRenovacion({ grupos, aplanarCoord = false }: { grupos: GrupoS
                               <span className="text-emerald-400 text-[10px] ml-1" title={`Umbral de renovación: ${r.umbral}`}>+{r.excedente}</span>
                             )}
                           </td>
+                          <td className="px-3 py-1.5 text-center">
+                            <MoraCell dias={r.diasEnMora} cuotas={r.overdueCount} />
+                          </td>
                           <td className="px-3 py-1.5 text-xs text-muted-foreground">{r.telefono ?? '—'}</td>
                           <td className="px-3 py-1.5 text-right">
                             <Link href={`/clientes/${r.clientId}`} className="text-primary-400 hover:underline text-xs">Ver ficha →</Link>
@@ -682,7 +750,7 @@ function SucursalesRenovacion({ grupos, aplanarCoord = false }: { grupos: GrupoS
   )
 }
 
-function SucursalesProximos({ grupos, aplanarCoord = false }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; faltan: number; telefono: string | null; clientId: string; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[]; aplanarCoord?: boolean }) {
+function SucursalesProximos({ grupos, aplanarCoord = false }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; diasEnMora: number | null; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; faltan: number; telefono: string | null; clientId: string; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[]; aplanarCoord?: boolean }) {
   if (grupos.length === 0) {
     return (
       <Card className="p-6 text-center text-sm text-muted-foreground">
@@ -706,6 +774,7 @@ function SucursalesProximos({ grupos, aplanarCoord = false }: { grupos: GrupoSuc
                       <th className="text-right px-3 py-1.5 font-medium">Capital</th>
                       <th className="text-center px-3 py-1.5 font-medium">Pagos</th>
                       <th className="text-center px-3 py-1.5 font-medium">Faltan</th>
+                      <th className="text-center px-3 py-1.5 font-medium">Mora</th>
                       <th className="text-left px-3 py-1.5 font-medium">Teléfono</th>
                       <th className="px-3 py-1.5 w-24" />
                     </tr>
@@ -732,6 +801,9 @@ function SucursalesProximos({ grupos, aplanarCoord = false }: { grupos: GrupoSuc
                         </td>
                         <td className="px-3 py-1.5 text-center" title={`Umbral de renovación: ${r.umbral}`}>
                           <span className="font-semibold text-sky-300">{r.faltan}</span>
+                        </td>
+                        <td className="px-3 py-1.5 text-center">
+                          <MoraCell dias={r.diasEnMora} cuotas={r.overdueCount} />
                         </td>
                         <td className="px-3 py-1.5 text-xs text-muted-foreground">{r.telefono ?? '—'}</td>
                         <td className="px-3 py-1.5 text-right">

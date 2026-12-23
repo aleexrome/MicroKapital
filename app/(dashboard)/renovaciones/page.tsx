@@ -420,22 +420,14 @@ export default async function RenovacionesPage({
         </p>
       </div>
 
-      {/* Filtros — plegables para no saturar la parte superior */}
-      <details className="rounded-xl border border-border/50 bg-background/40">
-        <summary className="cursor-pointer select-none px-4 py-2 text-xs uppercase tracking-wider text-muted-foreground hover:bg-muted/20 rounded-xl flex items-center gap-2">
-          <ChevronDown className="h-3.5 w-3.5 details-arrow transition-transform" />
-          Filtros
-          {asesorFiltro && (
-            <span className="ml-1 rounded-full bg-primary-500/20 text-primary-300 border border-primary-500/40 px-2 py-0.5 text-[10px] font-semibold uppercase">
-              Asesor activo
-            </span>
-          )}
-        </summary>
-        <div className="px-4 pb-3 space-y-3">
-          <AsesorFilter asesores={asesoresDisponibles} value={asesorFiltro} />
-          <SucursalChips sucursales={todasSucursales} />
-        </div>
-      </details>
+      {/* Filtros: asesor + chips de sucursal, sueltos — sin wrapper
+          plegable, porque colapsados ocultaban información útil
+          (el chip "Asesor activo" quedaba al lado de un plegable
+          innecesario). */}
+      <div className="space-y-3">
+        <AsesorFilter asesores={asesoresDisponibles} value={asesorFiltro} />
+        <SucursalChips sucursales={todasSucursales} />
+      </div>
 
       {/* Resumen tiles */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -507,7 +499,7 @@ export default async function RenovacionesPage({
           <h2 className="text-base font-bold">Renovación anticipada</h2>
           <span className="text-xs text-muted-foreground">({countRenov})</span>
         </div>
-        <SucursalesRenovacion grupos={renovacionesVista} />
+        <SucursalesRenovacion grupos={renovacionesVista} aplanarCoord={!!asesorFiltro} />
       </section>
 
       {/* ═══ PRÓXIMOS A RENOVAR ═══ */}
@@ -519,7 +511,7 @@ export default async function RenovacionesPage({
             ({countProx}) · Les faltan ≤3 pagos para cumplir el umbral
           </span>
         </div>
-        <SucursalesProximos grupos={proximosVista} />
+        <SucursalesProximos grupos={proximosVista} aplanarCoord={!!asesorFiltro} />
       </section>
 
       {/* ═══ ACABA DE VENCER (últimos 7 días) ═══ */}
@@ -531,7 +523,7 @@ export default async function RenovacionesPage({
             ({countRecien}) · Acaban de liquidar y aún no renuevan — oportunidad fresca
           </span>
         </div>
-        <SucursalesReactivacion grupos={recienVista} tono="urgente" />
+        <SucursalesReactivacion grupos={recienVista} tono="urgente" aplanarCoord={!!asesorFiltro} />
       </section>
 
       {/* ═══ NO RENOVADOS ÚLTIMOS 3 MESES ═══ */}
@@ -543,7 +535,7 @@ export default async function RenovacionesPage({
             ({countNoRenov}) · Entre 7 y 90 días sin crédito activo
           </span>
         </div>
-        <SucursalesReactivacion grupos={noRenovVista} tono="normal" />
+        <SucursalesReactivacion grupos={noRenovVista} tono="normal" aplanarCoord={!!asesorFiltro} />
       </section>
 
       {/* ═══ REACTIVACIÓN LARGA (>3 MESES) ═══ */}
@@ -555,7 +547,7 @@ export default async function RenovacionesPage({
             ({countLargas}) · Entre 3 y 18 meses sin crédito — clientes a recuperar
           </span>
         </div>
-        <SucursalesReactivacion grupos={largasVista} tono="historico" />
+        <SucursalesReactivacion grupos={largasVista} tono="historico" aplanarCoord={!!asesorFiltro} />
       </section>
     </div>
   )
@@ -567,15 +559,17 @@ function SucursalShell({
   grupo,
   nuevosCount,
   sectionKey,
+  defaultOpen = false,
   children,
 }: {
   grupo: GrupoSucursal<unknown>
   nuevosCount?: number
   sectionKey: string
+  defaultOpen?: boolean
   children: React.ReactNode
 }) {
   return (
-    <details className="rounded-xl border border-border/50 bg-background/40" id={`suc-${grupo.branchId}`}>
+    <details open={defaultOpen} className="rounded-xl border border-border/50 bg-background/40" id={`suc-${grupo.branchId}`}>
       <summary className="cursor-pointer select-none px-4 py-3 flex items-center justify-between flex-wrap gap-2 hover:bg-muted/20 rounded-xl">
         <div className="flex items-center gap-2">
           <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform details-arrow" />
@@ -597,7 +591,7 @@ function SucursalShell({
   )
 }
 
-function SucursalesRenovacion({ grupos }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; excedente: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[] }) {
+function SucursalesRenovacion({ grupos, aplanarCoord = false }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; excedente: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[]; aplanarCoord?: boolean }) {
   if (grupos.length === 0) {
     return (
       <Card className="p-6 text-center text-sm text-muted-foreground">
@@ -610,16 +604,9 @@ function SucursalesRenovacion({ grupos }: { grupos: GrupoSucursal<{ loanId: stri
       {grupos.map((suc) => {
         const nuevos = suc.coords.reduce((s, c) => s + c.rows.filter((r) => r.esNuevo).length, 0)
         return (
-          <SucursalShell key={suc.branchId} grupo={suc} nuevosCount={nuevos} sectionKey="renovación">
-            {suc.coords.map((cob) => (
-              <details key={cob.cobradorId} className="rounded-md border border-border/40">
-                <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between hover:bg-muted/20">
-                  <span className="flex items-center gap-2">
-                    <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span className="font-medium">{cob.cobradorNombre}</span>
-                    <span className="text-muted-foreground">({cob.rows.length})</span>
-                  </span>
-                </summary>
+          <SucursalShell key={suc.branchId} grupo={suc} nuevosCount={nuevos} sectionKey="renovación" defaultOpen={aplanarCoord}>
+            {suc.coords.map((cob) => {
+              const tabla = (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead className="bg-muted/20 text-[11px] uppercase text-muted-foreground">
@@ -672,8 +659,22 @@ function SucursalesRenovacion({ grupos }: { grupos: GrupoSucursal<{ loanId: stri
                     </tbody>
                   </table>
                 </div>
-              </details>
-            ))}
+              )
+              return aplanarCoord ? (
+                <div key={cob.cobradorId} className="rounded-md border border-border/40">{tabla}</div>
+              ) : (
+                <details key={cob.cobradorId} className="rounded-md border border-border/40">
+                  <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between hover:bg-muted/20">
+                    <span className="flex items-center gap-2">
+                      <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span className="font-medium">{cob.cobradorNombre}</span>
+                      <span className="text-muted-foreground">({cob.rows.length})</span>
+                    </span>
+                  </summary>
+                  {tabla}
+                </details>
+              )
+            })}
           </SucursalShell>
         )
       })}
@@ -681,7 +682,7 @@ function SucursalesRenovacion({ grupos }: { grupos: GrupoSucursal<{ loanId: stri
   )
 }
 
-function SucursalesProximos({ grupos }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; faltan: number; telefono: string | null; clientId: string; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[] }) {
+function SucursalesProximos({ grupos, aplanarCoord = false }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; faltan: number; telefono: string | null; clientId: string; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[]; aplanarCoord?: boolean }) {
   if (grupos.length === 0) {
     return (
       <Card className="p-6 text-center text-sm text-muted-foreground">
@@ -692,16 +693,9 @@ function SucursalesProximos({ grupos }: { grupos: GrupoSucursal<{ loanId: string
   return (
     <div className="space-y-3">
       {grupos.map((suc) => (
-        <SucursalShell key={suc.branchId} grupo={suc} sectionKey="próximos">
-          {suc.coords.map((cob) => (
-            <details key={cob.cobradorId} className="rounded-md border border-border/40">
-              <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between hover:bg-muted/20">
-                <span className="flex items-center gap-2">
-                  <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span className="font-medium">{cob.cobradorNombre}</span>
-                  <span className="text-muted-foreground">({cob.rows.length})</span>
-                </span>
-              </summary>
+        <SucursalShell key={suc.branchId} grupo={suc} sectionKey="próximos" defaultOpen={aplanarCoord}>
+          {suc.coords.map((cob) => {
+            const tabla = (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-muted/20 text-[11px] uppercase text-muted-foreground">
@@ -748,8 +742,22 @@ function SucursalesProximos({ grupos }: { grupos: GrupoSucursal<{ loanId: string
                   </tbody>
                 </table>
               </div>
-            </details>
-          ))}
+            )
+            return aplanarCoord ? (
+              <div key={cob.cobradorId} className="rounded-md border border-border/40">{tabla}</div>
+            ) : (
+              <details key={cob.cobradorId} className="rounded-md border border-border/40">
+                <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between hover:bg-muted/20">
+                  <span className="flex items-center gap-2">
+                    <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span className="font-medium">{cob.cobradorNombre}</span>
+                    <span className="text-muted-foreground">({cob.rows.length})</span>
+                  </span>
+                </summary>
+                {tabla}
+              </details>
+            )
+          })}
         </SucursalShell>
       ))}
     </div>
@@ -759,9 +767,11 @@ function SucursalesProximos({ grupos }: { grupos: GrupoSucursal<{ loanId: string
 function SucursalesReactivacion({
   grupos,
   tono = 'normal',
+  aplanarCoord = false,
 }: {
   grupos: GrupoSucursal<{ loanId: string; cliente: string; score: number; overdueCount: number; tipo: string; capital: number; liquidadoAt: Date; diasSin: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[]
   tono?: 'urgente' | 'normal' | 'historico'
+  aplanarCoord?: boolean
 }) {
   if (grupos.length === 0) {
     const mensaje =
@@ -783,16 +793,9 @@ function SucursalesReactivacion({
           ? suc.coords.reduce((s, c) => s + c.rows.filter((r) => r.esNuevo).length, 0)
           : 0
         return (
-          <SucursalShell key={suc.branchId} grupo={suc} nuevosCount={nuevos} sectionKey={sectionKey}>
-            {suc.coords.map((cob) => (
-              <details key={cob.cobradorId} className="rounded-md border border-border/40">
-                <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between hover:bg-muted/20">
-                  <span className="flex items-center gap-2">
-                    <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span className="font-medium">{cob.cobradorNombre}</span>
-                    <span className="text-muted-foreground">({cob.rows.length})</span>
-                  </span>
-                </summary>
+          <SucursalShell key={suc.branchId} grupo={suc} nuevosCount={nuevos} sectionKey={sectionKey} defaultOpen={aplanarCoord}>
+            {suc.coords.map((cob) => {
+              const tabla = (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead className="bg-muted/20 text-[11px] uppercase text-muted-foreground">
@@ -836,8 +839,22 @@ function SucursalesReactivacion({
                     </tbody>
                   </table>
                 </div>
-              </details>
-            ))}
+              )
+              return aplanarCoord ? (
+                <div key={cob.cobradorId} className="rounded-md border border-border/40">{tabla}</div>
+              ) : (
+                <details key={cob.cobradorId} className="rounded-md border border-border/40">
+                  <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between hover:bg-muted/20">
+                    <span className="flex items-center gap-2">
+                      <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span className="font-medium">{cob.cobradorNombre}</span>
+                      <span className="text-muted-foreground">({cob.rows.length})</span>
+                    </span>
+                  </summary>
+                  {tabla}
+                </details>
+              )
+            })}
           </SucursalShell>
         )
       })}

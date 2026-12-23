@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { useToast } from '@/components/ui/use-toast'
 import {
   ArrowLeft, ArrowRight, CheckCircle2, XCircle, Search, Wallet,
-  TrendingUp, Target, Coins, Loader2, Sparkles,
+  TrendingUp, Target, Coins, Loader2, Sparkles, AlertTriangle, Plus, Trash2, X,
 } from 'lucide-react'
 
 interface NominaCredito {
@@ -51,6 +51,14 @@ interface NominaEmpleado {
   multiplicadorCobranza: number
   incentivoBase: number
   incentivo: number
+  incidencias: Array<{
+    id: string
+    motivo: string
+    monto: number
+    creadoPor: string
+    createdAt: string
+  }>
+  totalIncidencias: number
   totalAPagar: number
   cumpleGates: boolean
 }
@@ -65,6 +73,8 @@ interface Props {
   isCurrent: boolean
   /** Solo DG/DC/SUPER_ADMIN pueden cambiar esquema por usuario. */
   puedeToggleEsquema: boolean
+  /** Mismos roles pueden crear/eliminar incidencias. */
+  puedeGestionarIncidencias: boolean
 }
 
 function formatMoney(value: number): string {
@@ -101,7 +111,7 @@ function CategoriaBadge({ categoria }: { categoria: Categoria | null }) {
 }
 
 export function NominaClient(props: Props) {
-  const { nomina, vistaCompleta, semanaLabel, semanaId, semanaAnteriorId, semanaSiguienteId, isCurrent, puedeToggleEsquema } = props
+  const { nomina, vistaCompleta, semanaLabel, semanaId, semanaAnteriorId, semanaSiguienteId, isCurrent, puedeToggleEsquema, puedeGestionarIncidencias } = props
   const router = useRouter()
   const { toast } = useToast()
 
@@ -109,6 +119,26 @@ export function NominaClient(props: Props) {
   const [openId, setOpenId] = useState<string | null>(null)
   const [pendingUserId, setPendingUserId] = useState<string | null>(null)
   const [, startTransition] = useTransition()
+  const [modalIncidencia, setModalIncidencia] = useState<{
+    userId: string | null
+  } | null>(null)
+
+  async function eliminarIncidencia(incId: string) {
+    if (!confirm('¿Eliminar esta incidencia? El descuento se revertirá en la nómina.')) return
+    try {
+      const r = await fetch(`/api/nomina/${semanaId}/incidencias/${incId}`, { method: 'DELETE' })
+      const data = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(data?.error ?? 'Error al eliminar')
+      toast({ title: 'Incidencia eliminada', description: 'La nómina se recalcula' })
+      startTransition(() => router.refresh())
+    } catch (err) {
+      toast({
+        title: 'No se pudo eliminar',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'destructive',
+      })
+    }
+  }
 
   async function toggleEsquema(userId: string, nuevoEsquema: Esquema) {
     setPendingUserId(userId)
@@ -211,17 +241,29 @@ export function NominaClient(props: Props) {
             <CardTitle className="text-base">
               {vistaCompleta ? 'Desglose por empleado' : 'Mi desglose'}
             </CardTitle>
-            {vistaCompleta && (
-              <div className="relative w-full sm:max-w-xs">
-                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  placeholder="Buscar por nombre, sucursal..."
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  className="pl-9"
-                />
-              </div>
-            )}
+            <div className="flex items-center gap-2 flex-wrap">
+              {puedeGestionarIncidencias && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="gap-1"
+                  onClick={() => setModalIncidencia({ userId: null })}
+                >
+                  <Plus className="h-3 w-3" /> Agregar descuento por incidencia
+                </Button>
+              )}
+              {vistaCompleta && (
+                <div className="relative w-full sm:max-w-xs">
+                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Buscar por nombre, sucursal..."
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    className="pl-9"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </CardHeader>
         <CardContent>
@@ -261,6 +303,9 @@ export function NominaClient(props: Props) {
                         puedeToggleEsquema={puedeToggleEsquema}
                         pendingEsquema={pendingUserId === n.userId}
                         onCambiarEsquema={(nuevo) => toggleEsquema(n.userId, nuevo)}
+                        puedeGestionarIncidencias={puedeGestionarIncidencias}
+                        onAgregarIncidencia={() => setModalIncidencia({ userId: n.userId })}
+                        onEliminarIncidencia={eliminarIncidencia}
                       />
                     )
                   })}
@@ -270,12 +315,26 @@ export function NominaClient(props: Props) {
           )}
         </CardContent>
       </Card>
+
+      {modalIncidencia && (
+        <IncidenciaModal
+          semanaId={semanaId}
+          empleados={nomina.map((n) => ({ id: n.userId, nombre: n.nombre, sucursal: n.sucursal }))}
+          preselectUserId={modalIncidencia.userId}
+          onClose={() => setModalIncidencia(null)}
+          onCreated={() => {
+            setModalIncidencia(null)
+            startTransition(() => router.refresh())
+          }}
+        />
+      )}
     </div>
   )
 }
 
 function RenglonNomina({
   n, variable, vistaCompleta, isOpen, onToggle, puedeToggleEsquema, pendingEsquema, onCambiarEsquema,
+  puedeGestionarIncidencias, onAgregarIncidencia, onEliminarIncidencia,
 }: {
   n: NominaEmpleado
   variable: number
@@ -285,6 +344,9 @@ function RenglonNomina({
   puedeToggleEsquema: boolean
   pendingEsquema: boolean
   onCambiarEsquema: (nuevo: Esquema) => void
+  puedeGestionarIncidencias: boolean
+  onAgregarIncidencia: () => void
+  onEliminarIncidencia: (id: string) => void
 }) {
   // Total columnas para el colspan del detalle expandido:
   //   base fija: Empleado + Categ/Perfil + Cobranza% + Coloc% + Cumple
@@ -337,16 +399,92 @@ function RenglonNomina({
         </td>
         <td className="py-2 px-2 text-right tabular-nums">{formatMoney(n.sueldoBase)}</td>
         <td className="py-2 px-2 text-right tabular-nums">{formatMoney(variable)}</td>
-        <td className="py-2 px-2 text-right tabular-nums font-bold">{formatMoney(n.totalAPagar)}</td>
+        <td className="py-2 px-2 text-right tabular-nums font-bold">
+          {formatMoney(n.totalAPagar)}
+          {n.totalIncidencias > 0 && (
+            <div className="text-[10px] font-semibold text-red-500 tabular-nums">
+              −{formatMoney(n.totalIncidencias)} ({n.incidencias.length})
+            </div>
+          )}
+        </td>
       </tr>
       {isOpen && (
         <tr className="bg-muted/20">
-          <td colSpan={colspanDetalle} className="px-2 py-3">
+          <td colSpan={colspanDetalle} className="px-2 py-3 space-y-3">
             <DetalleEmpleado n={n} />
+            <IncidenciasSection
+              n={n}
+              puedeGestionarIncidencias={puedeGestionarIncidencias}
+              onAgregar={onAgregarIncidencia}
+              onEliminar={onEliminarIncidencia}
+            />
           </td>
         </tr>
       )}
     </>
+  )
+}
+
+function IncidenciasSection({
+  n, puedeGestionarIncidencias, onAgregar, onEliminar,
+}: {
+  n: NominaEmpleado
+  puedeGestionarIncidencias: boolean
+  onAgregar: () => void
+  onEliminar: (id: string) => void
+}) {
+  if (n.incidencias.length === 0 && !puedeGestionarIncidencias) return null
+  return (
+    <div className="rounded-lg border border-red-200 bg-red-50/40 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-medium text-red-700">
+          <AlertTriangle className="h-4 w-4" />
+          Descuentos por incidencia
+          {n.totalIncidencias > 0 && (
+            <span className="text-red-600 font-semibold tabular-nums">
+              · −{formatMoney(n.totalIncidencias)} ({n.incidencias.length})
+            </span>
+          )}
+        </div>
+        {puedeGestionarIncidencias && (
+          <Button size="sm" variant="destructive" className="gap-1" onClick={onAgregar}>
+            <Plus className="h-3 w-3" /> Agregar
+          </Button>
+        )}
+      </div>
+      {n.incidencias.length === 0 ? (
+        <p className="text-xs text-muted-foreground">Sin incidencias esta semana.</p>
+      ) : (
+        <ul className="divide-y divide-red-100">
+          {n.incidencias.map((inc) => (
+            <li key={inc.id} className="py-2 flex items-start justify-between gap-3 text-xs">
+              <div className="flex-1 min-w-0">
+                <p className="text-foreground">{inc.motivo}</p>
+                <p className="text-[10px] text-muted-foreground mt-0.5">
+                  {new Date(inc.createdAt).toLocaleDateString('es-MX', {
+                    day: '2-digit', month: '2-digit', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit',
+                  })} · Cargado por {inc.creadoPor}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-semibold text-red-600 tabular-nums">−{formatMoney2(inc.monto)}</span>
+                {puedeGestionarIncidencias && (
+                  <button
+                    type="button"
+                    onClick={() => onEliminar(inc.id)}
+                    className="text-muted-foreground hover:text-red-600"
+                    title="Eliminar incidencia"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
@@ -566,6 +704,155 @@ function Linea({ label, value, sub, ok, dim }: {
         {sub && <p className={`text-[11px] ${ok === false ? 'text-red-600' : ok ? 'text-emerald-600' : 'text-muted-foreground'}`}>{sub}</p>}
       </div>
       <p className="tabular-nums font-medium">{value}</p>
+    </div>
+  )
+}
+
+function IncidenciaModal({
+  semanaId,
+  empleados,
+  preselectUserId,
+  onClose,
+  onCreated,
+}: {
+  semanaId: string
+  empleados: Array<{ id: string; nombre: string; sucursal: string | null }>
+  preselectUserId: string | null
+  onClose: () => void
+  onCreated: () => void
+}) {
+  const { toast } = useToast()
+  const [userId, setUserId] = useState(preselectUserId ?? '')
+  const [motivo, setMotivo] = useState('')
+  const [montoStr, setMontoStr] = useState('50')
+  const [enviando, setEnviando] = useState(false)
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!userId) {
+      toast({ title: 'Falta empleado', description: 'Elige a quién se le aplica.', variant: 'destructive' })
+      return
+    }
+    const monto = Number(montoStr)
+    if (!Number.isFinite(monto) || monto <= 0) {
+      toast({ title: 'Monto inválido', description: 'Debe ser mayor a 0.', variant: 'destructive' })
+      return
+    }
+    setEnviando(true)
+    try {
+      const r = await fetch(`/api/nomina/${semanaId}/incidencias`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, motivo: motivo.trim(), monto }),
+      })
+      const data = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(data?.error ?? 'Error al crear')
+      toast({ title: 'Incidencia registrada', description: `−${formatMoney2(monto)} descontados` })
+      onCreated()
+    } catch (err) {
+      toast({
+        title: 'No se pudo crear',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'destructive',
+      })
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  // Ordenar empleados por sucursal + nombre para el select.
+  const options = [...empleados].sort((a, b) => {
+    const s = (a.sucursal ?? '').localeCompare(b.sucursal ?? '')
+    if (s !== 0) return s
+    return a.nombre.localeCompare(b.nombre)
+  })
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onClick={onClose}
+    >
+      <form
+        onSubmit={submit}
+        className="w-full max-w-md rounded-2xl border border-border/50 bg-card p-5 shadow-xl space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="font-semibold text-foreground flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-500" />
+              Agregar descuento por incidencia
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Se descuenta del total semanal del empleado. Queda registrado en auditoría.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="rounded-full p-1 hover:bg-muted">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs font-medium text-foreground">Empleado</label>
+          <select
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
+            disabled={enviando}
+            required
+            className="w-full rounded-xl border border-border/60 bg-card px-3 py-2 text-sm"
+          >
+            <option value="">— Elige al empleado —</option>
+            {options.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.nombre}{u.sucursal ? ` (${u.sucursal})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs font-medium text-foreground">Motivo</label>
+          <textarea
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            disabled={enviando}
+            required
+            minLength={3}
+            maxLength={500}
+            rows={3}
+            placeholder="Ej. Leyó el guion de activación al cliente"
+            className="w-full rounded-xl border border-border/60 bg-card px-3 py-2 text-sm"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs font-medium text-foreground">Monto a descontar</label>
+          <div className="flex items-center gap-2">
+            <span className="text-muted-foreground">$</span>
+            <Input
+              type="number"
+              inputMode="decimal"
+              min="1"
+              step="1"
+              value={montoStr}
+              onChange={(e) => setMontoStr(e.target.value)}
+              disabled={enviando}
+              required
+            />
+          </div>
+          <p className="text-[10px] text-muted-foreground">Default $50 (política DG). Editable por incidencias de otro peso.</p>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={enviando}>
+            Cancelar
+          </Button>
+          <Button type="submit" variant="destructive" size="sm" disabled={enviando} className="gap-1">
+            {enviando ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+            Aplicar descuento
+          </Button>
+        </div>
+      </form>
     </div>
   )
 }

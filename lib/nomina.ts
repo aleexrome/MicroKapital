@@ -177,6 +177,18 @@ export interface NominaEmpleado {
   /** Incentivo final = incentivoBase × multiplicadorCobranza. */
   incentivo: number
 
+  // Descuentos por incidencia (motivos cargados por DG/DC/SA).
+  // `totalIncidencias` ya está incluido (negativo) en `totalAPagar`.
+  incidencias: Array<{
+    id: string
+    motivo: string
+    monto: number
+    creadoPor: string
+    createdAt: string
+  }>
+  /** Suma de montos de todas las incidencias de la semana (siempre ≥ 0). */
+  totalIncidencias: number
+
   // Resultado
   totalAPagar: number
   cumpleGates: boolean
@@ -208,7 +220,7 @@ export async function calcularNominaSemana(
   friday: Date,
   cutoff: Date,
 ): Promise<NominaEmpleado[]> {
-  const [users, employees, schedules, loans, esquemaOverrides] = await Promise.all([
+  const [users, employees, schedules, loans, esquemaOverrides, incidenciasRows] = await Promise.all([
     prisma.user.findMany({
       where: { companyId, activo: true },
       select: {
@@ -260,10 +272,35 @@ export async function calcularNominaSemana(
       where: { companyId, semanaSabado: saturday },
       select: { userId: true, esquema: true },
     }),
+    // Incidencias de la semana — descuentos manuales de DG/DC/SA.
+    prisma.nominaIncidencia.findMany({
+      where: { companyId, semanaSabado: saturday },
+      select: {
+        id: true, userId: true, motivo: true, monto: true, createdAt: true,
+        creadoPor: { select: { nombre: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
   ])
 
   const esquemaPorUser = new Map<string, Esquema>()
   for (const o of esquemaOverrides) esquemaPorUser.set(o.userId, o.esquema)
+
+  // Incidencias por userId — un array por usuario.
+  const incidenciasPorUser = new Map<string, Array<{
+    id: string; motivo: string; monto: number; creadoPor: string; createdAt: string
+  }>>()
+  for (const inc of incidenciasRows) {
+    const arr = incidenciasPorUser.get(inc.userId) ?? []
+    arr.push({
+      id: inc.id,
+      motivo: inc.motivo,
+      monto: inc.monto.toNumber(),
+      creadoPor: inc.creadoPor?.nombre ?? '—',
+      createdAt: inc.createdAt.toISOString(),
+    })
+    incidenciasPorUser.set(inc.userId, arr)
+  }
 
   // Ficha de RH por nombre normalizado.
   const rhPorNombre = new Map<string, { sueldo: number; sucursal: string | null }>()
@@ -443,6 +480,14 @@ export async function calcularNominaSemana(
       totalAPagar = sueldoBase + incentivo
     }
 
+    // Descuentos por incidencia — se restan al final sobre el total
+    // ya calculado. Si el empleado no tiene incidencias, no cambia
+    // nada. Permitimos que el total baje incluso por debajo del
+    // sueldo base: es decisión explícita de Dirección cuánto cargar.
+    const incidenciasUser = incidenciasPorUser.get(u.id) ?? []
+    const totalIncidencias = incidenciasUser.reduce((s, i) => s + i.monto, 0)
+    totalAPagar = totalAPagar - totalIncidencias
+
     result.push({
       userId: u.id,
       nombre: u.nombre,
@@ -469,6 +514,8 @@ export async function calcularNominaSemana(
       multiplicadorCobranza,
       incentivoBase,
       incentivo,
+      incidencias: incidenciasUser,
+      totalIncidencias,
       totalAPagar,
       cumpleGates,
     })

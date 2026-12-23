@@ -51,6 +51,10 @@ export default async function NominaSemanaPage({
   const nextSat = new Date(saturday); nextSat.setUTCDate(nextSat.getUTCDate() + 7)
 
   const puedeToggleEsquema = ROLES_PUEDEN_CAMBIAR_ESQUEMA.has(rol)
+  // Mismos roles pueden cargar/eliminar incidencias (descuentos por
+  // mala conducta, protocolo, etc.). Para el resto los descuentos se
+  // ven en la fila pero no son editables.
+  const puedeGestionarIncidencias = ROLES_PUEDEN_CAMBIAR_ESQUEMA.has(rol)
 
   return (
     <NominaClient
@@ -62,6 +66,7 @@ export default async function NominaSemanaPage({
       semanaSiguienteId={saturdayToId(nextSat)}
       isCurrent={isCurrent}
       puedeToggleEsquema={puedeToggleEsquema}
+      puedeGestionarIncidencias={puedeGestionarIncidencias}
     />
   )
 }

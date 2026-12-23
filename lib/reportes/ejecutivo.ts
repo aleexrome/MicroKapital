@@ -2,6 +2,7 @@ import type { LoanType } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getSaturday, getFriday } from '@/lib/week-utils'
 import { loanNotDeletedWhere } from '@/lib/access'
+import { todayMx } from '@/lib/timezone'
 
 /**
  * Snapshot ejecutivo semanal — radar por sucursal que Dirección usa
@@ -34,6 +35,23 @@ export interface PagoPendienteSemana {
   loanTipo:      LoanType
 }
 
+/** Un cliente con el total pagado hoy (verde). Un cliente con varios
+ *  pagos se agrupa en una sola fila. */
+export interface PagoCobradoHoy {
+  clienteNombre: string
+  monto:         number     // suma de todos los pagos del cliente hoy
+  pagos:         number     // # de pagos sumados
+  ultimoAt:      string     // ISO del pago más reciente
+}
+
+/** Un cliente con transferencias pendientes de validar (ámbar).
+ *  Agrupado por cliente. */
+export interface TransferPendienteValidar {
+  clienteNombre: string
+  monto:         number     // suma
+  pagos:         number     // # de transfers pendientes
+}
+
 export interface CoordinadorEjecutivo {
   cobradorId:          string
   nombre:              string
@@ -52,12 +70,28 @@ export interface CoordinadorEjecutivo {
   pactadoAlDia:        number
   recuperadoAlDia:     number
   cobranzaAlDiaPct:    number
+  // "Cobrado hoy": suma de pagos cuya fechaHora cae en el día civil
+  // CDMX de la fecha de generación del reporte. Sirve para ver el
+  // AVANCE del día en el imprimible — Dirección lo revisa en tiempo
+  // real para medir si el equipo ya cobró lo que debió hoy.
+  cobradoHoy:          number
   // Mora de la semana: schedules de la semana vencidos y no cobrados
   // (lo que ya debería estar cobrado pero no lo está).
   moraSemanaMonto:     number
   moraSemanaCount:     number
   pagosPendientes:     PagoPendienteSemana[]
   pagosPendientesTotal: number
+  /** Lista de pagos aplicados HOY (CDMX). Se muestra en verde abajo
+   *  del detalle de pendientes. */
+  cobradosHoyLista:    PagoCobradoHoy[]
+  /** Suma de montos de `cobradosHoyLista` — no capada. */
+  cobradosHoyTotal:    number
+  /** Transferencias en statusTransferencia=PENDIENTE del cobrador. Se
+   *  muestran en amarillo abajo del detalle. No se acotan a esta
+   *  semana: cualquier transfer sin validar que afecte su cobranza
+   *  debería estar visible. */
+  transferPendientesValidar:      TransferPendienteValidar[]
+  transferPendientesValidarTotal: number
   score:               number
   color:               'verde' | 'amarillo' | 'rojo'
 }
@@ -73,6 +107,8 @@ export interface SucursalEjecutivo {
   pactadoTotal:        number
   recuperadoTotal:     number
   cobranzaPct:         number
+  /** Suma del `cobradoHoy` de todos los coordinadores de la sucursal. */
+  cobradoHoyTotal:     number
   pagosPendientesTotal: number
   coordinadores:       CoordinadorEjecutivo[]
 }
@@ -211,7 +247,14 @@ export async function getReporteEjecutivoSemanal(
   const recuperadoPorCobrador     = new Map<string, number>()
   const pactadoAlDiaPorCobrador   = new Map<string, number>()
   const recuperadoAlDiaPorCobrador = new Map<string, number>()
+  const cobradoHoyPorCobrador     = new Map<string, number>()
+  const cobradosHoyListaPorCobrador = new Map<string, PagoCobradoHoy[]>()
   const pendientesPorCobrador     = new Map<string, PagoPendienteSemana[]>()
+
+  // Ventana del día civil CDMX. Un pago cuenta como "hoy" si su
+  // fechaHora cae entre 00:00 CDMX y 23:59:59.999 CDMX.
+  const inicioHoy = todayMx()
+  const finHoy    = new Date(inicioHoy.getTime() + 24 * 60 * 60 * 1000 - 1)
 
   for (const s of schedulesSemana) {
     if (s.estado === 'FINANCIADO') continue
@@ -225,6 +268,46 @@ export async function getReporteEjecutivoSemanal(
     const paidTotal = s.payments.reduce((acc, p) => acc + Number(p.monto), 0)
     const cobrado   = Math.min(paidTotal, monto)
     recuperadoPorCobrador.set(s.loan.cobradorId, (recuperadoPorCobrador.get(s.loan.cobradorId) ?? 0) + cobrado)
+
+    // "Cobrado hoy" — suma montos de pagos del schedule cuya fechaHora
+    // cae en el día civil CDMX actual. No se capa por montoEsperado:
+    // si hoy entró más de lo pactado para esta cuota, igual se cuenta
+    // (es dinero real recibido en el día).
+    let cobradoHoyParaEsteSchedule = 0
+    let ultimoAtHoy = 0
+    for (const p of s.payments) {
+      const t = new Date(p.fechaHora).getTime()
+      if (t >= inicioHoy.getTime() && t <= finHoy.getTime()) {
+        cobradoHoyParaEsteSchedule += Number(p.monto)
+        if (t > ultimoAtHoy) ultimoAtHoy = t
+      }
+    }
+    if (cobradoHoyParaEsteSchedule > 0) {
+      cobradoHoyPorCobrador.set(
+        s.loan.cobradorId,
+        (cobradoHoyPorCobrador.get(s.loan.cobradorId) ?? 0) + cobradoHoyParaEsteSchedule,
+      )
+      // Lista por cobrador agrupada por cliente (evitamos que un
+      // mismo cliente aparezca en varias filas si tiene varios pagos
+      // hoy — sumamos monto y actualizamos el timestamp más reciente).
+      const arr = cobradosHoyListaPorCobrador.get(s.loan.cobradorId) ?? []
+      const prev = arr.find((x) => x.clienteNombre === s.loan.client.nombreCompleto)
+      if (prev) {
+        prev.monto += cobradoHoyParaEsteSchedule
+        prev.pagos += 1
+        if (new Date(ultimoAtHoy).toISOString() > prev.ultimoAt) {
+          prev.ultimoAt = new Date(ultimoAtHoy).toISOString()
+        }
+      } else {
+        arr.push({
+          clienteNombre: s.loan.client.nombreCompleto,
+          monto:         cobradoHoyParaEsteSchedule,
+          pagos:         1,
+          ultimoAt:      new Date(ultimoAtHoy).toISOString(),
+        })
+      }
+      cobradosHoyListaPorCobrador.set(s.loan.cobradorId, arr)
+    }
 
     // "Al día" — contabilizar solo si el schedule ya venció. Permite
     // separar "voy al 50% semanal pero 100% al día porque el resto
@@ -252,6 +335,43 @@ export async function getReporteEjecutivoSemanal(
       })
       pendientesPorCobrador.set(s.loan.cobradorId, arr)
     }
+  }
+
+  // Transferencias pendientes de validar (por cobrador). No se acotan
+  // a la semana: cualquier transfer PENDIENTE del cobrador bloquea su
+  // cobranza real. Se agrupan por cliente para no repetir filas.
+  const transferPendientes = await prisma.payment.findMany({
+    where: {
+      loan: { companyId, ...(branchId ? { branchId } : {}) },
+      metodoPago: 'TRANSFER',
+      statusTransferencia: 'PENDIENTE',
+      canceledAt: null,
+    },
+    select: {
+      id: true,
+      monto: true,
+      fechaHora: true,
+      cobradorId: true,
+      client: { select: { nombreCompleto: true } },
+    },
+    orderBy: { fechaHora: 'desc' },
+  })
+  const transferPendientesListaPorCobrador = new Map<string, TransferPendienteValidar[]>()
+  for (const t of transferPendientes) {
+    const arr = transferPendientesListaPorCobrador.get(t.cobradorId) ?? []
+    const prev = arr.find((x) => x.clienteNombre === t.client.nombreCompleto)
+    const monto = Number(t.monto)
+    if (prev) {
+      prev.monto += monto
+      prev.pagos += 1
+    } else {
+      arr.push({
+        clienteNombre: t.client.nombreCompleto,
+        monto,
+        pagos: 1,
+      })
+    }
+    transferPendientesListaPorCobrador.set(t.cobradorId, arr)
   }
 
   // Colocación — MISMO filtro que /rutas
@@ -290,6 +410,12 @@ export async function getReporteEjecutivoSemanal(
       const recuperado      = recuperadoPorCobrador.get(u.id) ?? 0
       const pactadoAlDia    = pactadoAlDiaPorCobrador.get(u.id)    ?? 0
       const recuperadoAlDia = recuperadoAlDiaPorCobrador.get(u.id) ?? 0
+      const cobradoHoy      = cobradoHoyPorCobrador.get(u.id)      ?? 0
+      const cobradosHoyLista = (cobradosHoyListaPorCobrador.get(u.id) ?? [])
+        .sort((a, b) => b.monto - a.monto)
+      const transferPendientesValidar = (transferPendientesListaPorCobrador.get(u.id) ?? [])
+        .sort((a, b) => b.monto - a.monto)
+      const transferPendientesValidarTotal = transferPendientesValidar.reduce((s, x) => s + x.monto, 0)
       const pagosPend       = pendientesPorCobrador.get(u.id) ?? []
       const pagosPendTot    = pagosPend.reduce((s, p) => s + p.pendiente, 0)
 
@@ -323,6 +449,11 @@ export async function getReporteEjecutivoSemanal(
         pactadoAlDia,
         recuperadoAlDia,
         cobranzaAlDiaPct,
+        cobradoHoy,
+        cobradosHoyLista,
+        cobradosHoyTotal: cobradoHoy,
+        transferPendientesValidar,
+        transferPendientesValidarTotal,
         moraSemanaMonto:     pagosPendTot,
         moraSemanaCount:     pagosPend.length,
         pagosPendientes:     pagosPend.sort((a, b) => b.pendiente - a.pendiente),
@@ -341,6 +472,7 @@ export async function getReporteEjecutivoSemanal(
     const colocTotal   = coordinadores.reduce((s, c) => s + c.colocacionReal, 0)
     const pactadoTotal = coordinadores.reduce((s, c) => s + c.pactado, 0)
     const recupTotal   = coordinadores.reduce((s, c) => s + c.recuperado, 0)
+    const cobradoHoyTotal = coordinadores.reduce((s, c) => s + c.cobradoHoy, 0)
     const pagosPendTotal = coordinadores.reduce((s, c) => s + c.pagosPendientesTotal, 0)
 
     return {
@@ -354,6 +486,7 @@ export async function getReporteEjecutivoSemanal(
       pactadoTotal,
       recuperadoTotal:      recupTotal,
       cobranzaPct:          pactadoTotal > 0 ? Math.round((recupTotal / pactadoTotal) * 100) : 0,
+      cobradoHoyTotal,
       pagosPendientesTotal: pagosPendTotal,
       coordinadores,
     }

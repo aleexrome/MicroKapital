@@ -6,10 +6,11 @@ import { getSession } from '@/lib/session'
 import { prisma } from '@/lib/prisma'
 import { Card } from '@/components/ui/card'
 import { formatMoney, formatDate } from '@/lib/utils'
-import { Zap, RefreshCcw, Sparkles, Users, Building2, User as UserIcon, ChevronDown, Clock } from 'lucide-react'
+import { Zap, RefreshCcw, Sparkles, Users, Building2, User as UserIcon, ChevronDown, Clock, AlertTriangle, History } from 'lucide-react'
 import { loanNotDeletedWhere } from '@/lib/access'
 import { inicioSemanaMk } from '@/lib/timezone'
 import { SucursalChips } from './SucursalChips'
+import { AsesorFilter } from './AsesorFilter'
 import { getScoreFromOverdue } from '@/lib/score-calculator'
 import { isOverdue } from '@/lib/schedule'
 
@@ -91,7 +92,11 @@ function slug(nombre: string): string {
   return nombre.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-')
 }
 
-export default async function RenovacionesPage() {
+export default async function RenovacionesPage({
+  searchParams,
+}: {
+  searchParams?: { asesor?: string }
+}) {
   const session = await getSession()
   if (!session?.user) redirect('/login')
   const { rol, companyId } = session.user
@@ -100,9 +105,15 @@ export default async function RenovacionesPage() {
   }
   if (!companyId) redirect('/dashboard')
 
+  const asesorFiltro = searchParams?.asesor?.trim() || null
+
   const hoy = new Date()
   const hace7Dias = new Date(hoy.getTime() - 7 * 24 * 60 * 60 * 1000)
-  const hace60Dias = new Date(hoy.getTime() - 60 * 24 * 60 * 60 * 1000)
+  const hace90Dias = new Date(hoy.getTime() - 90 * 24 * 60 * 60 * 1000)
+  // Ventana máxima para "reactivaciones largas". 18 meses captura
+  // clientes que todavía recuerdan al coord pero que ya se dieron de
+  // baja; más atrás que eso suele ser ruido de lista.
+  const hace540Dias = new Date(hoy.getTime() - 540 * 24 * 60 * 60 * 1000)
   const inicioSemMk = inicioSemanaMk(hoy)
 
   // ─── RENOVACIÓN ANTICIPADA + PRÓXIMOS ────────────────────────────────
@@ -142,6 +153,7 @@ export default async function RenovacionesPage() {
     grupoNombre:    string | null
     capital:        number
     pagados:        number
+    totalCuotas:    number  // schedule.length — total del plan de pagos
     umbral:         number
     excedente:      number
     esNuevo:        boolean  // cruzó el umbral en los últimos 7 días
@@ -157,6 +169,11 @@ export default async function RenovacionesPage() {
     if (!umbral) continue
     const schedulesPagados = l.schedule.filter((s) => s.estado === 'PAID' || s.estado === 'ADVANCE' || s.estado === 'FINANCIADO')
     const pagados = schedulesPagados.length
+    // Total REAL del plan — no el umbral. El umbral es el mínimo para
+    // calificar a renovar; el total es cuántas cuotas tiene el crédito
+    // en total (10, 12, 15, 20…). Antes mostrábamos pagados / umbral
+    // y confundía: la ficha dice "x/12" y aquí decía "x/10".
+    const totalCuotas = l.schedule.length
 
     const overdueCount = l.schedule.filter((s) => isOverdue(s)).length
     const base = {
@@ -174,6 +191,7 @@ export default async function RenovacionesPage() {
       grupoNombre:    l.loanGroup?.nombre ?? null,
       capital:        Number(l.capital),
       pagados,
+      totalCuotas,
       umbral,
     }
 
@@ -210,11 +228,15 @@ export default async function RenovacionesPage() {
   }
 
   // ─── REACTIVACIÓN ───────────────────────────────────────────────────
+  // Traemos liquidados de hasta 540 d atrás (18 meses) para poder
+  // subdividir en tres buckets: ≤7 d (acaba de vencer), 7-90 d
+  // (últimos 3 meses) y 90-540 d (perdidos — oportunidad de
+  // reactivación larga).
   const loansLiquidadosRecientes = await prisma.loan.findMany({
     where: {
       companyId,
       estado:    'LIQUIDATED',
-      updatedAt: { gte: hace60Dias },
+      updatedAt: { gte: hace540Dias },
       AND:       [loanNotDeletedWhere],
     },
     select: {
@@ -256,6 +278,8 @@ export default async function RenovacionesPage() {
     esNuevo:        boolean  // liquidó esta semana MK
   }
 
+  // Un cliente puede tener varios loans liquidados en la ventana;
+  // nos quedamos con el MÁS RECIENTE para no duplicarlo.
   const reactivacionesPorCliente = new Map<string, ReactivRow>()
   for (const l of loansLiquidadosRecientes) {
     if (l.client.loans.length > 0) continue
@@ -280,30 +304,109 @@ export default async function RenovacionesPage() {
     const ya = reactivacionesPorCliente.get(l.client.id)
     if (!ya || row.diasSin < ya.diasSin) reactivacionesPorCliente.set(l.client.id, row)
   }
-  const reactivaciones = Array.from(reactivacionesPorCliente.values())
-  const reactivacionesPorSucursal = agrupar(reactivaciones)
-  for (const suc of reactivacionesPorSucursal) {
+  const todasReactivaciones = Array.from(reactivacionesPorCliente.values())
+
+  // 3 buckets por tiempo sin crédito:
+  //   - Acaba de vencer: 0-7 d (sorpresa para el coord que acaba de
+  //     liquidar — oportunidad fresca de renovar).
+  //   - Últimos 3 meses: 7-90 d (no renovaron recientes — fácil
+  //     recuperar).
+  //   - Reactivación larga: 90-540 d (clientes "perdidos" pero aún
+  //     con historial, para el equipo comercial).
+  const recienLiquidadas = todasReactivaciones.filter((r) => r.diasSin <= 7)
+  const noRenovadosRecientes = todasReactivaciones.filter((r) => r.diasSin > 7 && r.diasSin <= 90)
+  const reactivacionesLargas = todasReactivaciones.filter((r) => r.diasSin > 90)
+
+  const recienLiquidadasPorSucursal = agrupar(recienLiquidadas)
+  const noRenovadosRecientesPorSucursal = agrupar(noRenovadosRecientes)
+  const reactivacionesLargasPorSucursal = agrupar(reactivacionesLargas)
+  for (const suc of recienLiquidadasPorSucursal) {
     for (const c of suc.coords) {
       c.rows.sort((a, b) => Number(b.esNuevo) - Number(a.esNuevo) || b.score - a.score || a.diasSin - b.diasSin)
     }
   }
+  for (const suc of noRenovadosRecientesPorSucursal) {
+    for (const c of suc.coords) {
+      c.rows.sort((a, b) => a.diasSin - b.diasSin || b.score - a.score)
+    }
+  }
+  for (const suc of reactivacionesLargasPorSucursal) {
+    for (const c of suc.coords) {
+      c.rows.sort((a, b) => b.capital - a.capital || a.diasSin - b.diasSin)
+    }
+  }
 
-  // Lista única de sucursales (unión de las tres secciones) — para el
+  // Lista única de sucursales (unión de todas las secciones) — para el
   // selector de anclaje arriba.
-  const todasSucursales = Array.from(new Set([
-    ...renovacionesPorSucursal.map((s) => s.branchId),
-    ...proximosPorSucursal.map((s) => s.branchId),
-    ...reactivacionesPorSucursal.map((s) => s.branchId),
-  ])).map((bid) => {
-    const encontrada =
-      renovacionesPorSucursal.find((s) => s.branchId === bid) ??
-      proximosPorSucursal.find((s) => s.branchId === bid) ??
-      reactivacionesPorSucursal.find((s) => s.branchId === bid)
+  const todosGrupos = [
+    renovacionesPorSucursal,
+    proximosPorSucursal,
+    recienLiquidadasPorSucursal,
+    noRenovadosRecientesPorSucursal,
+    reactivacionesLargasPorSucursal,
+  ]
+  const todasSucursales = Array.from(new Set(
+    todosGrupos.flatMap((gs) => gs.map((s) => s.branchId))
+  )).map((bid) => {
+    const encontrada = todosGrupos.map((gs) => gs.find((s) => s.branchId === bid)).find(Boolean)
     return { branchId: bid, branchNombre: encontrada?.branchNombre ?? '—' }
   }).sort((a, b) => a.branchNombre.localeCompare(b.branchNombre))
 
-  const totalNuevosRenov = renovaciones.filter((r) => r.esNuevo).length
-  const totalNuevosReact = reactivaciones.filter((r) => r.esNuevo).length
+  // Lista de asesores (coordinadores) que aparecen en CUALQUIER sección
+  // con conteo total (para que el select muestre quién trae más).
+  type AsesorAgg = { id: string; nombre: string; count: number }
+  const asesoresMap = new Map<string, AsesorAgg>()
+  const sumarAsesor = (id: string, nombre: string) => {
+    const prev = asesoresMap.get(id)
+    if (prev) prev.count += 1
+    else asesoresMap.set(id, { id, nombre, count: 1 })
+  }
+  for (const r of renovaciones) sumarAsesor(r.cobradorId, r.cobradorNombre)
+  for (const r of proximos) sumarAsesor(r.cobradorId, r.cobradorNombre)
+  for (const r of todasReactivaciones) sumarAsesor(r.cobradorId, r.cobradorNombre)
+  const asesoresDisponibles = Array.from(asesoresMap.values())
+    .sort((a, b) => b.count - a.count || a.nombre.localeCompare(b.nombre))
+
+  // Filtro por asesor: si viene `?asesor=<id>`, recortamos las listas
+  // agrupadas a sus coordinadores. Mantenemos las sucursales que
+  // queden con al menos una fila.
+  function filtrarPorAsesor<T extends { cobradorId: string }>(
+    grupos: GrupoSucursal<T>[],
+  ): GrupoSucursal<T>[] {
+    if (!asesorFiltro) return grupos
+    return grupos
+      .map((suc) => ({
+        ...suc,
+        coords: suc.coords.filter((c) => c.cobradorId === asesorFiltro),
+      }))
+      .filter((suc) => suc.coords.length > 0)
+      .map((suc) => ({
+        ...suc,
+        totalRows: suc.coords.reduce((s, c) => s + c.rows.length, 0),
+      }))
+  }
+
+  const renovacionesVista = filtrarPorAsesor(renovacionesPorSucursal)
+  const proximosVista     = filtrarPorAsesor(proximosPorSucursal)
+  const recienVista       = filtrarPorAsesor(recienLiquidadasPorSucursal)
+  const noRenovVista      = filtrarPorAsesor(noRenovadosRecientesPorSucursal)
+  const largasVista       = filtrarPorAsesor(reactivacionesLargasPorSucursal)
+
+  const contar = <T,>(gs: GrupoSucursal<T>[]) => gs.reduce((s, g) => s + g.totalRows, 0)
+  const countRenov    = contar(renovacionesVista)
+  const countProx     = contar(proximosVista)
+  const countRecien   = contar(recienVista)
+  const countNoRenov  = contar(noRenovVista)
+  const countLargas   = contar(largasVista)
+
+  const totalNuevosRenov = (asesorFiltro
+    ? renovaciones.filter((r) => r.cobradorId === asesorFiltro)
+    : renovaciones
+  ).filter((r) => r.esNuevo).length
+  const totalNuevosRecien = (asesorFiltro
+    ? recienLiquidadas.filter((r) => r.cobradorId === asesorFiltro)
+    : recienLiquidadas
+  ).filter((r) => r.esNuevo).length
 
   return (
     <div className="p-6 space-y-8 max-w-7xl">
@@ -317,49 +420,81 @@ export default async function RenovacionesPage() {
         </p>
       </div>
 
-      {/* Selector rápido de sucursal — abre el <details> al hacer click */}
-      <SucursalChips sucursales={todasSucursales} />
+      {/* Filtros — plegables para no saturar la parte superior */}
+      <details className="rounded-xl border border-border/50 bg-background/40">
+        <summary className="cursor-pointer select-none px-4 py-2 text-xs uppercase tracking-wider text-muted-foreground hover:bg-muted/20 rounded-xl flex items-center gap-2">
+          <ChevronDown className="h-3.5 w-3.5 details-arrow transition-transform" />
+          Filtros
+          {asesorFiltro && (
+            <span className="ml-1 rounded-full bg-primary-500/20 text-primary-300 border border-primary-500/40 px-2 py-0.5 text-[10px] font-semibold uppercase">
+              Asesor activo
+            </span>
+          )}
+        </summary>
+        <div className="px-4 pb-3 space-y-3">
+          <AsesorFilter asesores={asesoresDisponibles} value={asesorFiltro} />
+          <SucursalChips sucursales={todasSucursales} />
+        </div>
+      </details>
 
       {/* Resumen tiles */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl p-2 bg-emerald-500/15"><Sparkles className="h-5 w-5 text-emerald-400" /></div>
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <Card className="p-3">
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg p-1.5 bg-emerald-500/15"><Sparkles className="h-4 w-4 text-emerald-400" /></div>
             <div>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Renovación anticipada</p>
-              <p className="text-2xl font-bold">
-                {renovaciones.length}
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Anticipada</p>
+              <p className="text-xl font-bold">
+                {countRenov}
                 {totalNuevosRenov > 0 && (
-                  <span className="ml-2 text-xs font-semibold text-emerald-400 align-middle">
-                    +{totalNuevosRenov} nuevo{totalNuevosRenov === 1 ? '' : 's'}
+                  <span className="ml-1 text-[10px] font-semibold text-emerald-400 align-middle">
+                    +{totalNuevosRenov}
                   </span>
                 )}
               </p>
             </div>
           </div>
         </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl p-2 bg-sky-500/15"><Clock className="h-5 w-5 text-sky-400" /></div>
+        <Card className="p-3">
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg p-1.5 bg-sky-500/15"><Clock className="h-4 w-4 text-sky-400" /></div>
             <div>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Próximos (≤3 pagos)</p>
-              <p className="text-2xl font-bold">{proximos.length}</p>
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Próximos (≤3)</p>
+              <p className="text-xl font-bold">{countProx}</p>
             </div>
           </div>
         </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl p-2 bg-amber-500/15"><RefreshCcw className="h-5 w-5 text-amber-400" /></div>
+        <Card className="p-3">
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg p-1.5 bg-rose-500/15"><AlertTriangle className="h-4 w-4 text-rose-400" /></div>
             <div>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Reactivación (60 d)</p>
-              <p className="text-2xl font-bold">
-                {reactivaciones.length}
-                {totalNuevosReact > 0 && (
-                  <span className="ml-2 text-xs font-semibold text-amber-400 align-middle">
-                    +{totalNuevosReact} esta semana
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Acaba de vencer (7d)</p>
+              <p className="text-xl font-bold">
+                {countRecien}
+                {totalNuevosRecien > 0 && (
+                  <span className="ml-1 text-[10px] font-semibold text-rose-300 align-middle">
+                    +{totalNuevosRecien}
                   </span>
                 )}
               </p>
+            </div>
+          </div>
+        </Card>
+        <Card className="p-3">
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg p-1.5 bg-amber-500/15"><RefreshCcw className="h-4 w-4 text-amber-400" /></div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">No renov. 3m</p>
+              <p className="text-xl font-bold">{countNoRenov}</p>
+            </div>
+          </div>
+        </Card>
+        <Card className="p-3">
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg p-1.5 bg-violet-500/15"><History className="h-4 w-4 text-violet-400" /></div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Reactivación larga</p>
+              <p className="text-xl font-bold">{countLargas}</p>
             </div>
           </div>
         </Card>
@@ -370,9 +505,9 @@ export default async function RenovacionesPage() {
         <div className="flex items-center gap-2 border-b border-border/50 pb-2">
           <Sparkles className="h-5 w-5 text-emerald-400" />
           <h2 className="text-base font-bold">Renovación anticipada</h2>
-          <span className="text-xs text-muted-foreground">({renovaciones.length})</span>
+          <span className="text-xs text-muted-foreground">({countRenov})</span>
         </div>
-        <SucursalesRenovacion grupos={renovacionesPorSucursal} />
+        <SucursalesRenovacion grupos={renovacionesVista} />
       </section>
 
       {/* ═══ PRÓXIMOS A RENOVAR ═══ */}
@@ -381,22 +516,46 @@ export default async function RenovacionesPage() {
           <Clock className="h-5 w-5 text-sky-400" />
           <h2 className="text-base font-bold">Próximos a renovar</h2>
           <span className="text-xs text-muted-foreground">
-            ({proximos.length}) · Les faltan ≤3 pagos para cumplir el umbral
+            ({countProx}) · Les faltan ≤3 pagos para cumplir el umbral
           </span>
         </div>
-        <SucursalesProximos grupos={proximosPorSucursal} />
+        <SucursalesProximos grupos={proximosVista} />
       </section>
 
-      {/* ═══ REACTIVACIÓN ═══ */}
+      {/* ═══ ACABA DE VENCER (últimos 7 días) ═══ */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2 border-b border-border/50 pb-2">
+          <AlertTriangle className="h-5 w-5 text-rose-400" />
+          <h2 className="text-base font-bold">Vencieron hace ≤ 1 semana</h2>
+          <span className="text-xs text-muted-foreground">
+            ({countRecien}) · Acaban de liquidar y aún no renuevan — oportunidad fresca
+          </span>
+        </div>
+        <SucursalesReactivacion grupos={recienVista} tono="urgente" />
+      </section>
+
+      {/* ═══ NO RENOVADOS ÚLTIMOS 3 MESES ═══ */}
       <section className="space-y-3">
         <div className="flex items-center gap-2 border-b border-border/50 pb-2">
           <RefreshCcw className="h-5 w-5 text-amber-400" />
-          <h2 className="text-base font-bold">Reactivación</h2>
+          <h2 className="text-base font-bold">No renovados — últimos 3 meses</h2>
           <span className="text-xs text-muted-foreground">
-            ({reactivaciones.length}) · Clientes con crédito liquidado en los últimos 60 días sin crédito activo
+            ({countNoRenov}) · Entre 7 y 90 días sin crédito activo
           </span>
         </div>
-        <SucursalesReactivacion grupos={reactivacionesPorSucursal} />
+        <SucursalesReactivacion grupos={noRenovVista} tono="normal" />
+      </section>
+
+      {/* ═══ REACTIVACIÓN LARGA (>3 MESES) ═══ */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2 border-b border-border/50 pb-2">
+          <History className="h-5 w-5 text-violet-400" />
+          <h2 className="text-base font-bold">Reactivaciones largas (&gt; 3 meses)</h2>
+          <span className="text-xs text-muted-foreground">
+            ({countLargas}) · Entre 3 y 18 meses sin crédito — clientes a recuperar
+          </span>
+        </div>
+        <SucursalesReactivacion grupos={largasVista} tono="historico" />
       </section>
     </div>
   )
@@ -438,7 +597,7 @@ function SucursalShell({
   )
 }
 
-function SucursalesRenovacion({ grupos }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; umbral: number; excedente: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[] }) {
+function SucursalesRenovacion({ grupos }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; excedente: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[] }) {
   if (grupos.length === 0) {
     return (
       <Card className="p-6 text-center text-sm text-muted-foreground">
@@ -499,9 +658,9 @@ function SucursalesRenovacion({ grupos }: { grupos: GrupoSucursal<{ loanId: stri
                           <td className="px-3 py-1.5 text-right tabular-nums">{formatMoney(r.capital)}</td>
                           <td className="px-3 py-1.5 text-center">
                             <span className="font-semibold tabular-nums">{r.pagados}</span>
-                            <span className="text-muted-foreground"> / {r.umbral}</span>
+                            <span className="text-muted-foreground"> / {r.totalCuotas}</span>
                             {r.excedente > 0 && (
-                              <span className="text-emerald-400 text-[10px] ml-1">+{r.excedente}</span>
+                              <span className="text-emerald-400 text-[10px] ml-1" title={`Umbral de renovación: ${r.umbral}`}>+{r.excedente}</span>
                             )}
                           </td>
                           <td className="px-3 py-1.5 text-xs text-muted-foreground">{r.telefono ?? '—'}</td>
@@ -522,7 +681,7 @@ function SucursalesRenovacion({ grupos }: { grupos: GrupoSucursal<{ loanId: stri
   )
 }
 
-function SucursalesProximos({ grupos }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; umbral: number; faltan: number; telefono: string | null; clientId: string; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[] }) {
+function SucursalesProximos({ grupos }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; grupoNombre: string | null; score: number; overdueCount: number; tipo: string; capital: number; pagados: number; totalCuotas: number; umbral: number; faltan: number; telefono: string | null; clientId: string; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[] }) {
   if (grupos.length === 0) {
     return (
       <Card className="p-6 text-center text-sm text-muted-foreground">
@@ -575,9 +734,9 @@ function SucursalesProximos({ grupos }: { grupos: GrupoSucursal<{ loanId: string
                         <td className="px-3 py-1.5 text-right tabular-nums">{formatMoney(r.capital)}</td>
                         <td className="px-3 py-1.5 text-center">
                           <span className="font-semibold tabular-nums">{r.pagados}</span>
-                          <span className="text-muted-foreground"> / {r.umbral}</span>
+                          <span className="text-muted-foreground"> / {r.totalCuotas}</span>
                         </td>
-                        <td className="px-3 py-1.5 text-center">
+                        <td className="px-3 py-1.5 text-center" title={`Umbral de renovación: ${r.umbral}`}>
                           <span className="font-semibold text-sky-300">{r.faltan}</span>
                         </td>
                         <td className="px-3 py-1.5 text-xs text-muted-foreground">{r.telefono ?? '—'}</td>
@@ -597,20 +756,34 @@ function SucursalesProximos({ grupos }: { grupos: GrupoSucursal<{ loanId: string
   )
 }
 
-function SucursalesReactivacion({ grupos }: { grupos: GrupoSucursal<{ loanId: string; cliente: string; score: number; overdueCount: number; tipo: string; capital: number; liquidadoAt: Date; diasSin: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[] }) {
+function SucursalesReactivacion({
+  grupos,
+  tono = 'normal',
+}: {
+  grupos: GrupoSucursal<{ loanId: string; cliente: string; score: number; overdueCount: number; tipo: string; capital: number; liquidadoAt: Date; diasSin: number; telefono: string | null; clientId: string; esNuevo: boolean; cobradorId: string; cobradorNombre: string; branchId: string; branchNombre: string }>[]
+  tono?: 'urgente' | 'normal' | 'historico'
+}) {
   if (grupos.length === 0) {
+    const mensaje =
+      tono === 'urgente'
+        ? 'Nadie ha liquidado en la última semana sin renovar.'
+        : tono === 'historico'
+          ? 'Ningún cliente con crédito liquidado entre 3 y 18 meses atrás.'
+          : 'Ningún cliente con crédito liquidado en los últimos 3 meses sin crédito activo.'
     return (
-      <Card className="p-6 text-center text-sm text-muted-foreground">
-        Ningún cliente con crédito liquidado en los últimos 60 días sin crédito activo.
-      </Card>
+      <Card className="p-6 text-center text-sm text-muted-foreground">{mensaje}</Card>
     )
   }
+  const sectionKey =
+    tono === 'urgente' ? 'reciente' : tono === 'historico' ? 'reactivación larga' : 'reactivación'
   return (
     <div className="space-y-3">
       {grupos.map((suc) => {
-        const nuevos = suc.coords.reduce((s, c) => s + c.rows.filter((r) => r.esNuevo).length, 0)
+        const nuevos = tono === 'urgente'
+          ? suc.coords.reduce((s, c) => s + c.rows.filter((r) => r.esNuevo).length, 0)
+          : 0
         return (
-          <SucursalShell key={suc.branchId} grupo={suc} nuevosCount={nuevos} sectionKey="reactivación">
+          <SucursalShell key={suc.branchId} grupo={suc} nuevosCount={nuevos} sectionKey={sectionKey}>
             {suc.coords.map((cob) => (
               <details key={cob.cobradorId} className="rounded-md border border-border/40">
                 <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between hover:bg-muted/20">

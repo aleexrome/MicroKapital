@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic'
 import { getSession } from '@/lib/session'
 import { prisma } from '@/lib/prisma'
 import { loanNotDeletedWhere } from '@/lib/access'
-import { rezagoLoanFilter } from '@/lib/rezagos'
+import { rezagoLoanFilter, loansCubiertosPorTransferPendientes } from '@/lib/rezagos'
 import Link from 'next/link'
 import { formatMoney } from '@/lib/utils'
 import { Navigation, ChevronRight, TrendingUp, Target } from 'lucide-react'
@@ -156,6 +156,7 @@ export default async function RutasPage() {
         },
       },
       select: {
+        loanId: true,
         montoEsperado: true,
         montoPagado: true,
         estado: true,
@@ -167,6 +168,15 @@ export default async function RutasPage() {
       },
     }),
   ])
+
+  // Descartar rezagos cuyos loans ya tienen transfs PENDIENTES que
+  // cubren el pendiente arrastrado (en la práctica, ya pagaron).
+  const loansCubiertos = await loansCubiertosPorTransferPendientes(
+    prisma,
+    rezagoSchedules,
+    (s) => ({ loanId: s.loanId, pendiente: Math.max(0, Number(s.montoEsperado) - Number(s.montoPagado)) }),
+  )
+  const rezagoSchedulesFiltrados = rezagoSchedules.filter((s) => !loansCubiertos.has(s.loanId))
 
   // ── Calculate per-week stats (Sábado–Viernes) ────────────────────────
   // La cobranza efectiva ESTRICTA (sum Payment.monto) solo aplica para la
@@ -197,11 +207,12 @@ export default async function RutasPage() {
       const d = new Date(s.fechaVencimiento)
       return d >= saturday && d <= friday && s.estado !== 'FINANCIADO'
     })
-    // Rezagos: ya vienen filtrados (loan ACTIVE, sin limbo, calendario
-    // vigente o recién vencido ≤14d) — sumarlos solo a la semana en
-    // curso. Para semanas pasadas se ignoran.
+    // Rezagos: ya vienen filtrados por loan (ACTIVE, sin limbo,
+    // calendario vigente o ≤14d) y además excluyen a los clientes
+    // con transferencias en PENDIENTE que cubren el pendiente. Solo
+    // suman a la semana en curso.
     const wSchedules = isCurrent
-      ? [...schedulesSemana, ...rezagoSchedules]
+      ? [...schedulesSemana, ...rezagoSchedulesFiltrados]
       : schedulesSemana
 
     const totalAPagar = wSchedules.reduce(

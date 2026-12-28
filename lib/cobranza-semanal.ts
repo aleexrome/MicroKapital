@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
+import { rezagoLoanFilter } from '@/lib/rezagos'
 
 /**
  * Lógica compartida de "cobranza semanal" (sábado a viernes) y derivados.
@@ -76,18 +77,16 @@ export async function cobranzaSemanalPorUsuario(
         {
           fechaVencimiento: { gte: weekStart, lte: weekEnd },
           estado: { not: 'FINANCIADO' },
+          loan: { companyId, estado: { in: ['ACTIVE', 'LIQUIDATED', 'DEFAULTED'] } },
         },
         ...(includeRezagos
           ? [{
               fechaVencimiento: { lt: weekStart },
               estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+              loan: { companyId, ...rezagoLoanFilter(weekStart) },
             }]
           : []),
       ],
-      loan: {
-        companyId,
-        estado: { in: ['ACTIVE', 'LIQUIDATED', 'DEFAULTED'] },
-      },
     },
     select: {
       montoEsperado: true,

@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic'
 import { getSession } from '@/lib/session'
 import { prisma } from '@/lib/prisma'
 import { loanNotDeletedWhere } from '@/lib/access'
+import { rezagoLoanFilter } from '@/lib/rezagos'
 import Link from 'next/link'
 import { formatMoney } from '@/lib/utils'
 import { Navigation, ChevronRight, TrendingUp, Target } from 'lucide-react'
@@ -98,21 +99,16 @@ export default async function RutasPage() {
   const periodoStart = semanas[semanas.length - 1]
   const periodoEnd   = getFriday(semanas[0])
 
-  // Rezagos arrastrados a la semana en curso (política DG 2026-12-28):
-  // schedules que vencieron ANTES del periodo visible pero siguen sin
-  // cerrarse. Se suman SOLO a la tarjeta de la semana en curso en el
-  // loop de abajo. Para semanas pasadas los números son los originales,
-  // para no mover bonos / cobranza ya reportados.
-  const [allSchedules, allLoans] = await Promise.all([
+  // Rezagos arrastrados a la semana en curso (política DG 2026-12-28).
+  // Se traen aparte con los MISMOS filtros que /reportes/clientes-en-
+  // atraso (loan ACTIVE, sin limbo, con calendario vigente o recién
+  // vencido ≤14d). Solo se suman a la tarjeta de la semana en curso.
+  const thisSatForRezago = getSaturday(new Date())
+
+  const [allSchedules, allLoans, rezagoSchedules] = await Promise.all([
     prisma.paymentSchedule.findMany({
       where: {
-        OR: [
-          { fechaVencimiento: { gte: periodoStart, lte: periodoEnd } },
-          {
-            fechaVencimiento: { lt: periodoStart },
-            estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
-          },
-        ],
+        fechaVencimiento: { gte: periodoStart, lte: periodoEnd },
         // FINANCIADO se filtra abajo en el cálculo — no cuenta en meta
         // ni cobrado (ese dinero no entró, se financió con renovación).
         loan: {
@@ -148,6 +144,28 @@ export default async function RutasPage() {
       },
       select: { capital: true, fechaDesembolso: true },
     }),
+    // Rezagos válidos (criterio idéntico al reporte "Clientes en atraso").
+    prisma.paymentSchedule.findMany({
+      where: {
+        fechaVencimiento: { lt: thisSatForRezago },
+        estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+        loan: {
+          cobradorId: { in: cobradorIds },
+          companyId: companyId!,
+          ...rezagoLoanFilter(thisSatForRezago),
+        },
+      },
+      select: {
+        montoEsperado: true,
+        montoPagado: true,
+        estado: true,
+        fechaVencimiento: true,
+        payments: {
+          where:  { canceledAt: null },
+          select: { monto: true, fechaHora: true },
+        },
+      },
+    }),
   ])
 
   // ── Calculate per-week stats (Sábado–Viernes) ────────────────────────
@@ -175,19 +193,16 @@ export default async function RutasPage() {
     //   - Cobrado = sum(payments) capado por schedule.montoEsperado.
     //     Sin importar cuándo entró el dinero — rutas mide cumplimiento
     //     del ciclo semanal, no ingresos del día.
-    const wSchedules = allSchedules.filter((s) => {
+    const schedulesSemana = allSchedules.filter((s) => {
       const d = new Date(s.fechaVencimiento)
-      if (d >= saturday && d <= friday && s.estado !== 'FINANCIADO') return true
-      // Rezagos arrastrados a la tarjeta de la semana EN CURSO:
-      // vencieron antes del sábado y siguen sin cerrarse. Para semanas
-      // pasadas los rezagos NO se incluyen (bonos ya reportados).
-      if (
-        isCurrent &&
-        d < saturday &&
-        (s.estado === 'PENDING' || s.estado === 'OVERDUE' || s.estado === 'PARTIAL')
-      ) return true
-      return false
+      return d >= saturday && d <= friday && s.estado !== 'FINANCIADO'
     })
+    // Rezagos: ya vienen filtrados (loan ACTIVE, sin limbo, calendario
+    // vigente o recién vencido ≤14d) — sumarlos solo a la semana en
+    // curso. Para semanas pasadas se ignoran.
+    const wSchedules = isCurrent
+      ? [...schedulesSemana, ...rezagoSchedules]
+      : schedulesSemana
 
     const totalAPagar = wSchedules.reduce(
       (sum, s) => sum + Number(s.montoEsperado), 0,

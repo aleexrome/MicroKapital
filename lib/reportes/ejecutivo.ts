@@ -2,6 +2,7 @@ import type { LoanType } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getSaturday, getFriday } from '@/lib/week-utils'
 import { loanNotDeletedWhere } from '@/lib/access'
+import { rezagoLoanFilter } from '@/lib/rezagos'
 import { todayMx } from '@/lib/timezone'
 
 /**
@@ -216,20 +217,24 @@ export async function getReporteEjecutivoSemanal(
       OR: [
         {
           fechaVencimiento: { gte: saturday, lte: friday },
+          loan: {
+            companyId,
+            estado: { in: ['ACTIVE', 'LIQUIDATED', 'DEFAULTED'] },
+            AND: [loanNotDeletedWhere],
+            ...(branchId ? { branchId } : {}),
+          },
         },
         {
           fechaVencimiento: { lt: saturday },
           estado: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
+          // Rezago válido: mismos filtros que /reportes/clientes-en-atraso
+          loan: {
+            companyId,
+            ...(branchId ? { branchId } : {}),
+            ...rezagoLoanFilter(saturday),
+          },
         },
       ],
-      // FINANCIADO se filtra en código (ver loop), para hacer explícito
-      // qué se descarta — igual que /rutas.
-      loan: {
-        companyId,
-        estado: { in: ['ACTIVE', 'LIQUIDATED', 'DEFAULTED'] },
-        AND: [loanNotDeletedWhere],
-        ...(branchId ? { branchId } : {}),
-      },
     },
     select: {
       id:               true,

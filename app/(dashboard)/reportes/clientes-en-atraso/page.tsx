@@ -164,8 +164,15 @@ export default async function ClientesEnAtrasoPage({
     }
   }
 
-  // Quedarnos solo con los que tienen ≥1 cuota vencida.
-  let rows = Array.from(acc.values()).filter((r) => r.cuotasVencidas > 0)
+  // Quedarnos solo con los que tienen ≥1 cuota vencida Y aún tienen
+  // calendario vigente (al menos 1 cuota futura por cobrarse). Sin
+  // este segundo requisito entraban clientes cuyo préstamo ya
+  // terminó el plan y quedó colgado sin liquidar: 100+ días de
+  // atraso porque ya pasaron todas sus cuotas. Esos son "defaulted"
+  // y no son recuperables a semana corta — van por otro flujo.
+  let rows = Array.from(acc.values()).filter(
+    (r) => r.cuotasVencidas > 0 && r.proximaVence !== null,
+  )
 
   if (q) {
     rows = rows.filter((r) =>

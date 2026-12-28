@@ -4,6 +4,7 @@ import { getSession } from '@/lib/session'
 import { prisma } from '@/lib/prisma'
 import { loanNotDeletedWhere } from '@/lib/access'
 import { isOverdue } from '@/lib/schedule'
+import { rezagoLoanFilter } from '@/lib/rezagos'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -564,8 +565,7 @@ export default async function RutaDetallePage({
               loan: {
                 ...loanFilterBase,
                 companyId: companyId!,
-                estado: 'ACTIVE',
-                AND: [loanNotDeletedWhere],
+                ...rezagoLoanFilter(saturday),
               },
             },
             select: {
@@ -850,22 +850,10 @@ export default async function RutaDetallePage({
     })
 
     // 2. Fetch schedule and loan data for those users
-    const [wSchedules, wLoans] = await Promise.all([
+    const [wSchedulesSemana, wLoans, wSchedulesRezagoGZ] = await Promise.all([
       prisma.paymentSchedule.findMany({
         where: {
-          // Pactado de la semana en curso + rezagos arrastrados (solo
-          // cuando es la semana actual — ver política DG 2026-12-28).
-          OR: [
-            { fechaVencimiento: { gte: saturday, lte: friday } },
-            ...(isCurrentWeek
-              ? [{
-                  fechaVencimiento: { lt: saturday },
-                  estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
-                }]
-              : []),
-          ],
-          // FINANCIADO se incluye: llega a la lista pero no cuenta en
-          // meta ni cobrado (ver calcCobranza).
+          fechaVencimiento: { gte: saturday, lte: friday },
           loan: {
             cobradorId: { in: allIds },
             companyId: companyId!,
@@ -877,10 +865,6 @@ export default async function RutaDetallePage({
           montoPagado: true,
           estado: true,
           fechaVencimiento: true,
-          // Todos los Payments del schedule (con fechaHora) — el filtro
-          // por semana / por antes-de-vencimiento vive en calcCobranza.
-          // Ver el fix del bug de pagos tardíos en la definición de
-          // prePagado (arriba, calcCobranza).
           payments: {
             where:  { canceledAt: null },
             select: { monto: true, fechaHora: true },
@@ -888,9 +872,6 @@ export default async function RutaDetallePage({
           loan: {
             select: {
               cobradorId: true,
-              // heredadoDeId permite partir cobranza / colocación entre
-              // "Su cartera" (heredadoDeId=null) y "Cartera heredada"
-              // en la tarjeta del coordinador.
               client: { select: { heredadoDeId: true } },
             },
           },
@@ -910,7 +891,39 @@ export default async function RutaDetallePage({
           client: { select: { heredadoDeId: true } },
         },
       }),
+      // Rezagos válidos (solo semana en curso), mismos filtros que el
+      // reporte "Clientes en atraso".
+      isCurrentWeek
+        ? prisma.paymentSchedule.findMany({
+            where: {
+              fechaVencimiento: { lt: saturday },
+              estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+              loan: {
+                cobradorId: { in: allIds },
+                companyId: companyId!,
+                ...rezagoLoanFilter(saturday),
+              },
+            },
+            select: {
+              montoEsperado: true,
+              montoPagado: true,
+              estado: true,
+              fechaVencimiento: true,
+              payments: {
+                where:  { canceledAt: null },
+                select: { monto: true, fechaHora: true },
+              },
+              loan: {
+                select: {
+                  cobradorId: true,
+                  client: { select: { heredadoDeId: true } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([] as never[]),
     ])
+    const wSchedules = [...wSchedulesSemana, ...wSchedulesRezagoGZ]
 
     // Aggregate stats per cobrador
     const ROL_LABEL_MAP: Record<string, string> = {
@@ -1121,22 +1134,10 @@ export default async function RutaDetallePage({
 
     const allIds = allUsuarios.map((u) => u.id)
 
-    const [wSchedules, wLoans] = await Promise.all([
+    const [wSchedulesSemanaDG, wLoans, wSchedulesRezagoDG] = await Promise.all([
       prisma.paymentSchedule.findMany({
         where: {
-          // Pactado de la semana en curso + rezagos arrastrados (solo
-          // en semana actual — política DG 2026-12-28).
-          OR: [
-            { fechaVencimiento: { gte: saturday, lte: friday } },
-            ...(isCurrentWeek
-              ? [{
-                  fechaVencimiento: { lt: saturday },
-                  estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
-                }]
-              : []),
-          ],
-          // FINANCIADO se incluye: llega a la lista pero no cuenta en
-          // meta ni cobrado (ver calcCobranza).
+          fechaVencimiento: { gte: saturday, lte: friday },
           loan: {
             cobradorId: { in: allIds },
             companyId: companyId!,
@@ -1148,15 +1149,10 @@ export default async function RutaDetallePage({
           montoPagado: true,
           estado: true,
           fechaVencimiento: true,
-          // Todos los Payments (con fechaHora) — el filtro va en el codigo.
           payments: {
             where:  { canceledAt: null },
             select: { monto: true, fechaHora: true },
           },
-          // branchId hace falta para que las tarjetas de gerentes sin
-          // cartera propia agreguen únicamente su sucursal.
-          // heredadoDeId permite partir la card en "Su cartera" vs
-          // "Cartera heredada" cuando aplica.
           loan: {
             select: {
               cobradorId: true,
@@ -1181,7 +1177,40 @@ export default async function RutaDetallePage({
           client: { select: { heredadoDeId: true } },
         },
       }),
+      // Rezagos válidos (semana en curso) — mismos filtros que el
+      // reporte "Clientes en atraso".
+      isCurrentWeek
+        ? prisma.paymentSchedule.findMany({
+            where: {
+              fechaVencimiento: { lt: saturday },
+              estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+              loan: {
+                cobradorId: { in: allIds },
+                companyId: companyId!,
+                ...rezagoLoanFilter(saturday),
+              },
+            },
+            select: {
+              montoEsperado: true,
+              montoPagado: true,
+              estado: true,
+              fechaVencimiento: true,
+              payments: {
+                where:  { canceledAt: null },
+                select: { monto: true, fechaHora: true },
+              },
+              loan: {
+                select: {
+                  cobradorId: true,
+                  branchId: true,
+                  client: { select: { heredadoDeId: true } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([] as never[]),
     ])
+    const wSchedules = [...wSchedulesSemanaDG, ...wSchedulesRezagoDG]
 
     const ROL_LABEL_MAP: Record<string, string> = {
       COORDINADOR: 'Coordinador', COBRADOR: 'Cobrador',

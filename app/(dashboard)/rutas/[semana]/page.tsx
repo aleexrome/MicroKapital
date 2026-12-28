@@ -4,7 +4,7 @@ import { getSession } from '@/lib/session'
 import { prisma } from '@/lib/prisma'
 import { loanNotDeletedWhere } from '@/lib/access'
 import { isOverdue } from '@/lib/schedule'
-import { rezagoLoanFilter } from '@/lib/rezagos'
+import { rezagoLoanFilter, loansCubiertosPorTransferPendientes } from '@/lib/rezagos'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -570,6 +570,7 @@ export default async function RutaDetallePage({
             },
             select: {
               id: true,
+              loanId: true,
               numeroPago: true,
               montoEsperado: true,
               montoPagado: true,
@@ -591,6 +592,17 @@ export default async function RutaDetallePage({
           })
         : Promise.resolve([] as never[]),
     ])
+
+    // Descartar rezagos cuyos loans tienen transfs PENDIENTE que
+    // cubren el pendiente. Mismo criterio que /reportes/clientes-en-atraso.
+    const coordLoansCubiertos = isCurrentWeek
+      ? await loansCubiertosPorTransferPendientes(
+          prisma,
+          schedulesAtrasados,
+          (s) => ({ loanId: s.loanId, pendiente: Math.max(0, Number(s.montoEsperado) - Number(s.montoPagado)) }),
+        )
+      : new Set<string>()
+    const schedulesAtrasadosFiltrados = schedulesAtrasados.filter((s) => !coordLoansCubiertos.has(s.loanId))
 
     // ── Filtro opcional por día (?d=YYYY-MM-DD) ─────────────────────────
     // Filtra tanto la lista visible como el print. Si no viene o cae fuera
@@ -617,7 +629,7 @@ export default async function RutaDetallePage({
     // en otra semana, no caen en ningún chip de día). Se suman tal cual
     // al cálculo y a la lista. Si hay filtro de día activo, el coord
     // los sigue viendo abajo como "a cobrar hoy también porque arrastra".
-    const todosSchedules = [...filteredSchedules, ...schedulesAtrasados]
+    const todosSchedules = [...filteredSchedules, ...schedulesAtrasadosFiltrados]
 
     const { totalAPagar, totalCobrado, cobradosCount, scheduleCount: pactadosCount } = calcCobranza(todosSchedules, saturday, friday)
     const colocacion = filteredLoans.reduce((s, l) => s + Number(l.capital), 0)
@@ -905,6 +917,7 @@ export default async function RutaDetallePage({
               },
             },
             select: {
+              loanId: true,
               montoEsperado: true,
               montoPagado: true,
               estado: true,
@@ -923,7 +936,16 @@ export default async function RutaDetallePage({
           })
         : Promise.resolve([] as never[]),
     ])
-    const wSchedules = [...wSchedulesSemana, ...wSchedulesRezagoGZ]
+    // Excluir rezagos de loans cuyas transfs PENDIENTE cubren todo.
+    const gzLoansCubiertos = isCurrentWeek
+      ? await loansCubiertosPorTransferPendientes(
+          prisma,
+          wSchedulesRezagoGZ,
+          (s) => ({ loanId: s.loanId, pendiente: Math.max(0, Number(s.montoEsperado) - Number(s.montoPagado)) }),
+        )
+      : new Set<string>()
+    const wSchedulesRezagoGZFiltrados = wSchedulesRezagoGZ.filter((s) => !gzLoansCubiertos.has(s.loanId))
+    const wSchedules = [...wSchedulesSemana, ...wSchedulesRezagoGZFiltrados]
 
     // Aggregate stats per cobrador
     const ROL_LABEL_MAP: Record<string, string> = {
@@ -1191,6 +1213,7 @@ export default async function RutaDetallePage({
               },
             },
             select: {
+              loanId: true,
               montoEsperado: true,
               montoPagado: true,
               estado: true,
@@ -1210,7 +1233,16 @@ export default async function RutaDetallePage({
           })
         : Promise.resolve([] as never[]),
     ])
-    const wSchedules = [...wSchedulesSemanaDG, ...wSchedulesRezagoDG]
+    // Excluir rezagos de loans cuyas transfs PENDIENTE cubren todo.
+    const dgLoansCubiertos = isCurrentWeek
+      ? await loansCubiertosPorTransferPendientes(
+          prisma,
+          wSchedulesRezagoDG,
+          (s) => ({ loanId: s.loanId, pendiente: Math.max(0, Number(s.montoEsperado) - Number(s.montoPagado)) }),
+        )
+      : new Set<string>()
+    const wSchedulesRezagoDGFiltrados = wSchedulesRezagoDG.filter((s) => !dgLoansCubiertos.has(s.loanId))
+    const wSchedules = [...wSchedulesSemanaDG, ...wSchedulesRezagoDGFiltrados]
 
     const ROL_LABEL_MAP: Record<string, string> = {
       COORDINADOR: 'Coordinador', COBRADOR: 'Cobrador',

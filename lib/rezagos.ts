@@ -1,3 +1,4 @@
+import type { PrismaClient } from '@prisma/client'
 import { getSaturday } from '@/lib/week-utils'
 import { loanNotDeletedWhere } from '@/lib/access'
 
@@ -65,4 +66,59 @@ export function rezagoLoanFilter(saturday: Date) {
       some: { fechaVencimiento: { gte: hace14Dias } },
     },
   }
+}
+
+/**
+ * Post-procesa una lista de rezagos para descartar los loans cuyas
+ * transferencias en PENDIENTE cubren por completo (o superan) el
+ * pendiente arrastrado. En la práctica el cliente ya pagó; solo
+ * falta que alguien valide la transferencia. Mismo criterio que
+ * /reportes/clientes-en-atraso.
+ *
+ * Los que cubren solo parcial siguen contando — su rezago restante
+ * sigue siendo recuperable.
+ */
+/**
+ * Dada una lista de rezagos ya cargados, devuelve el Set de loanIds
+ * que SE DEBEN EXCLUIR porque sus transferencias en PENDIENTE
+ * cubren por completo el pendiente arrastrado. El caller filtra sus
+ * schedules contra ese Set.
+ *
+ * `datosPorSchedule` extrae (loanId, pendienteDelSchedule) — así el
+ * helper no necesita conocer el shape exacto del select.
+ */
+export async function loansCubiertosPorTransferPendientes<T>(
+  prisma: PrismaClient,
+  schedules: T[],
+  datosPorSchedule: (s: T) => { loanId: string; pendiente: number },
+): Promise<Set<string>> {
+  if (schedules.length === 0) return new Set()
+
+  const pendientePorLoan = new Map<string, number>()
+  for (const s of schedules) {
+    const { loanId, pendiente } = datosPorSchedule(s)
+    pendientePorLoan.set(loanId, (pendientePorLoan.get(loanId) ?? 0) + pendiente)
+  }
+
+  const loanIds = Array.from(pendientePorLoan.keys())
+  const transfs = await prisma.payment.findMany({
+    where: {
+      loanId: { in: loanIds },
+      metodoPago: 'TRANSFER',
+      statusTransferencia: 'PENDIENTE',
+      canceledAt: null,
+    },
+    select: { loanId: true, monto: true },
+  })
+  const transfPorLoan = new Map<string, number>()
+  for (const t of transfs) {
+    transfPorLoan.set(t.loanId, (transfPorLoan.get(t.loanId) ?? 0) + Number(t.monto))
+  }
+
+  const cubiertos = new Set<string>()
+  pendientePorLoan.forEach((pendiente, loanId) => {
+    const transfPend = transfPorLoan.get(loanId) ?? 0
+    if (transfPend >= pendiente && pendiente > 0) cubiertos.add(loanId)
+  })
+  return cubiertos
 }

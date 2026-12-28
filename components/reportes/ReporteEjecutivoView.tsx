@@ -28,6 +28,71 @@ function pctColor(pct: number): string {
   return 'text-rose-400'
 }
 
+const TIPO_CORTO: Record<string, string> = {
+  SOLIDARIO: 'Sol',
+  INDIVIDUAL: 'Ind',
+  AGIL: 'Ágil',
+  FIDUCIARIO: 'Fid',
+}
+
+type PagoPendiente = CoordinadorEjecutivo['pagosPendientes'][number]
+type PagosPendientesAgrupados = {
+  clienteNombre:  string
+  loanId:         string
+  loanTipo:       string
+  cuotas:         number
+  pagosLabel:     string         // ej "#2, #3" o "#4–#7" si contiguos
+  vencMasAntiguo: string         // ISO
+  esperado:       number
+  pagado:         number
+  pendiente:      number
+}
+
+function agruparPendientesPorLoan(items: PagoPendiente[]): PagosPendientesAgrupados[] {
+  const map = new Map<string, PagosPendientesAgrupados & { numeros: number[] }>()
+  for (const p of items) {
+    const key = `${p.clienteNombre}::${p.loanId}`
+    const prev = map.get(key)
+    if (prev) {
+      prev.cuotas += 1
+      prev.esperado += p.montoEsperado
+      prev.pagado   += p.montoPagado
+      prev.pendiente += p.pendiente
+      if (new Date(p.fechaVencimiento).getTime() < new Date(prev.vencMasAntiguo).getTime()) {
+        prev.vencMasAntiguo = p.fechaVencimiento
+      }
+      prev.numeros.push(p.numeroPago)
+    } else {
+      map.set(key, {
+        clienteNombre:  p.clienteNombre,
+        loanId:         p.loanId,
+        loanTipo:       p.loanTipo,
+        cuotas:         1,
+        pagosLabel:     '',
+        vencMasAntiguo: p.fechaVencimiento,
+        esperado:       p.montoEsperado,
+        pagado:         p.montoPagado,
+        pendiente:      p.pendiente,
+        numeros:        [p.numeroPago],
+      })
+    }
+  }
+  // Construir label de los números de pago con rangos contiguos.
+  const rows = Array.from(map.values()).map((r) => {
+    const nums = r.numeros.slice().sort((a, b) => a - b)
+    const partes: string[] = []
+    let i = 0
+    while (i < nums.length) {
+      let j = i
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++
+      partes.push(i === j ? `#${nums[i]}` : `#${nums[i]}–#${nums[j]}`)
+      i = j + 1
+    }
+    return { ...r, pagosLabel: partes.join(', ') }
+  })
+  return rows.sort((a, b) => b.pendiente - a.pendiente)
+}
+
 export function ReporteEjecutivoView({ data, empresa }: { data: ReporteEjecutivo; empresa: string }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
@@ -565,7 +630,9 @@ function CoordinadorRow({
         </div>
       </div>
 
-      {/* Detalle de pagos pendientes */}
+      {/* Detalle de pagos pendientes — agrupados por cliente+préstamo
+          para que un mismo cliente con varias cuotas vencidas ocupe
+          una sola fila con el total acumulado. */}
       {expanded && coord.pagosPendientes.length > 0 && (
         <div className="mt-3 rounded-md border border-border/50 bg-background/60 p-2">
           <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1 flex items-center gap-1">
@@ -575,22 +642,29 @@ function CoordinadorRow({
             <thead className="text-[10px] uppercase text-muted-foreground">
               <tr>
                 <th className="text-left px-2 py-1">Cliente</th>
-                <th className="text-left px-2 py-1">Pago</th>
-                <th className="text-left px-2 py-1">Vence</th>
+                <th className="text-center px-2 py-1">Cuotas</th>
+                <th className="text-left px-2 py-1">Pagos</th>
+                <th className="text-left px-2 py-1">Vence (más antigua)</th>
                 <th className="text-right px-2 py-1">Esperado</th>
                 <th className="text-right px-2 py-1">Pagado</th>
                 <th className="text-right px-2 py-1">Pendiente</th>
               </tr>
             </thead>
             <tbody>
-              {coord.pagosPendientes.map((p) => (
-                <tr key={p.scheduleId} className="border-t border-border/30">
-                  <td className="px-2 py-1 truncate">{p.clienteNombre}</td>
-                  <td className="px-2 py-1">#{p.numeroPago}</td>
-                  <td className="px-2 py-1">{new Date(p.fechaVencimiento).toLocaleDateString('es-MX', { weekday: 'short', day: '2-digit' })}</td>
-                  <td className="px-2 py-1 text-right tabular-nums">{formatMoney(p.montoEsperado)}</td>
-                  <td className="px-2 py-1 text-right tabular-nums">{formatMoney(p.montoPagado)}</td>
-                  <td className="px-2 py-1 text-right tabular-nums text-rose-300 font-medium">{formatMoney(p.pendiente)}</td>
+              {agruparPendientesPorLoan(coord.pagosPendientes).map((g) => (
+                <tr key={`${g.clienteNombre}-${g.loanId}`} className="border-t border-border/30">
+                  <td className="px-2 py-1 truncate">
+                    {g.clienteNombre}
+                    <span className="ml-1 text-[9px] uppercase tracking-wider text-muted-foreground">
+                      · {TIPO_CORTO[g.loanTipo] ?? g.loanTipo}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1 text-center font-semibold tabular-nums">{g.cuotas}</td>
+                  <td className="px-2 py-1 text-muted-foreground">{g.pagosLabel}</td>
+                  <td className="px-2 py-1">{new Date(g.vencMasAntiguo).toLocaleDateString('es-MX', { weekday: 'short', day: '2-digit' })}</td>
+                  <td className="px-2 py-1 text-right tabular-nums">{formatMoney(g.esperado)}</td>
+                  <td className="px-2 py-1 text-right tabular-nums">{formatMoney(g.pagado)}</td>
+                  <td className="px-2 py-1 text-right tabular-nums text-rose-300 font-medium">{formatMoney(g.pendiente)}</td>
                 </tr>
               ))}
             </tbody>

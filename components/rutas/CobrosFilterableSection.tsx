@@ -20,7 +20,7 @@ const TIPO_LABEL: Record<string, string> = {
   AGIL: 'Ágil', FIDUCIARIO: 'Fiduciario',
 }
 
-type FiltroCobro = 'todos' | 'pendientes' | 'pagados' | 'financiados'
+type FiltroCobro = 'todos' | 'pendientes' | 'pagados' | 'financiados' | 'rezagos'
 
 // La clasificación en tabs deriva del par (estado, financiado).
 // FINANCIADO tiene su propio chip porque no cuenta en meta ni cobrado
@@ -60,20 +60,22 @@ export function CobrosFilterableSection({
   const [filtro, setFiltro] = useState<FiltroCobro>('todos')
 
   const conteos = useMemo(() => {
-    let pend = 0, pag = 0, fin = 0
+    let pend = 0, pag = 0, fin = 0, rez = 0
     for (const r of cobros) {
       const c = categoria(r)
       if (c === 'pendiente')       pend++
       else if (c === 'pagado')     pag++
       else                         fin++
+      if (r.atrasado)              rez++
     }
-    return { todos: cobros.length, pendientes: pend, pagados: pag, financiados: fin }
+    return { todos: cobros.length, pendientes: pend, pagados: pag, financiados: fin, rezagos: rez }
   }, [cobros])
 
   const cobrosFiltrados = useMemo(() => {
     if (filtro === 'todos')       return cobros
     if (filtro === 'pendientes')  return cobros.filter((r) => categoria(r) === 'pendiente')
     if (filtro === 'pagados')     return cobros.filter((r) => categoria(r) === 'pagado')
+    if (filtro === 'rezagos')     return cobros.filter((r) => !!r.atrasado)
     return cobros.filter((r) => categoria(r) === 'financiado')
   }, [cobros, filtro])
 
@@ -93,6 +95,7 @@ export function CobrosFilterableSection({
     filtro === 'todos'        ? scopeLabel
     : filtro === 'pendientes' ? `${scopeLabel} · Pendientes`
     : filtro === 'pagados'    ? `${scopeLabel} · Pagados`
+    : filtro === 'rezagos'    ? `${scopeLabel} · Rezago`
     :                           `${scopeLabel} · Financiados`
 
   return (
@@ -111,6 +114,9 @@ export function CobrosFilterableSection({
           <FiltroChip label="Todos"       count={conteos.todos}       active={filtro === 'todos'}       onClick={() => setFiltro('todos')} />
           <FiltroChip label="Pendientes"  count={conteos.pendientes}  active={filtro === 'pendientes'}  onClick={() => setFiltro('pendientes')}  tone="pendiente" />
           <FiltroChip label="Pagados"     count={conteos.pagados}     active={filtro === 'pagados'}     onClick={() => setFiltro('pagados')}     tone="pagado" />
+          {conteos.rezagos > 0 && (
+            <FiltroChip label="Rezago"    count={conteos.rezagos}    active={filtro === 'rezagos'}    onClick={() => setFiltro('rezagos')}    tone="rezago" />
+          )}
           {conteos.financiados > 0 && (
             <FiltroChip label="Financiados" count={conteos.financiados} active={filtro === 'financiados'} onClick={() => setFiltro('financiados')} tone="financiado" />
           )}
@@ -135,13 +141,13 @@ export function CobrosFilterableSection({
                 return (
                   <div
                     key={`${r.clientNombre}-${i}`}
-                    className={`flex items-center gap-3 px-4 py-3 text-sm ${isCobrado || isFinanciado ? 'opacity-60' : ''}`}
+                    className={`flex items-center gap-3 px-4 py-3 text-sm ${isCobrado || isFinanciado ? 'opacity-60' : ''} ${r.atrasado ? 'border-l-4 border-l-rose-500 bg-rose-500/5' : ''}`}
                   >
                     <RowIcon isCobrado={isCobrado} isPartial={isPartial} isVencido={isVencido} isFinanciado={isFinanciado} />
                     <span className="flex-1 min-w-0 truncate font-medium">{r.clientNombre}</span>
-                    {r.atrasado && !isCobrado && (
-                      <Badge variant="outline" className="text-[10px] shrink-0 border-amber-500/60 bg-amber-500/15 text-amber-700" title={`Cuota de semana anterior — vencía ${new Date(r.fechaVencimiento).toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit' })}`}>
-                        Atrasado
+                    {r.atrasado && (
+                      <Badge className="text-[10px] shrink-0 border border-rose-500 bg-rose-500 text-white font-bold uppercase tracking-wider" title={`Cuota de semana anterior — vencía ${new Date(r.fechaVencimiento).toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit' })}`}>
+                        Rezago
                       </Badge>
                     )}
                     <Badge variant="outline" className="text-xs shrink-0">{TIPO_LABEL[r.tipo] ?? r.tipo}</Badge>
@@ -225,13 +231,14 @@ function FiltroChip({
   count: number
   active: boolean
   onClick: () => void
-  tone?: 'pendiente' | 'pagado' | 'financiado'
+  tone?: 'pendiente' | 'pagado' | 'financiado' | 'rezago'
 }) {
   const base = 'px-3 py-1.5 rounded-full text-xs font-medium border transition-colors inline-flex items-center gap-1.5'
   const toneClasses = active
     ? tone === 'pagado'      ? 'bg-green-600 border-green-600 text-white'
     : tone === 'pendiente'   ? 'bg-red-500 border-red-500 text-white'
     : tone === 'financiado'  ? 'bg-violet-600 border-violet-600 text-white'
+    : tone === 'rezago'      ? 'bg-rose-500 border-rose-500 text-white'
     :                          'bg-primary-600 border-primary-600 text-white'
     : 'bg-white border-input text-gray-700 hover:bg-gray-50'
   return (

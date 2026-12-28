@@ -37,6 +37,7 @@ type Row = {
   cuotasVencidas: number
   diasAtraso:     number       // del vencimiento más antiguo
   pendiente:      number       // monto esperado - pagado de las vencidas (lo que necesitaría pagar para ponerse al corriente HOY)
+  transfPendientes: number     // suma de transferencias del loan con statusTransferencia=PENDIENTE (se restan al pendiente)
   proximaVence:   string | null // ISO de la próxima cuota aún no vencida (para contexto de "esta semana")
 }
 
@@ -151,6 +152,7 @@ export default async function ClientesEnAtrasoPage({
           cuotasVencidas: 1,
           diasAtraso:     dias,
           pendiente:      faltante,
+          transfPendientes: 0,
           proximaVence:   null,
         })
       }
@@ -164,15 +166,43 @@ export default async function ClientesEnAtrasoPage({
     }
   }
 
-  // Quedarnos solo con los que tienen ≥1 cuota vencida Y aún tienen
-  // calendario vigente (al menos 1 cuota futura por cobrarse). Sin
-  // este segundo requisito entraban clientes cuyo préstamo ya
-  // terminó el plan y quedó colgado sin liquidar: 100+ días de
-  // atraso porque ya pasaron todas sus cuotas. Esos son "defaulted"
-  // y no son recuperables a semana corta — van por otro flujo.
-  let rows = Array.from(acc.values()).filter(
-    (r) => r.cuotasVencidas > 0 && r.proximaVence !== null,
-  )
+  // Transferencias pendientes de validar: si un cliente ya mandó
+  // dinero y nada más falta que alguien lo verifique, en la práctica
+  // ya pagó. Las restamos del pendiente — y si con eso quedaría al
+  // corriente (o sobrando), lo excluimos de la lista.
+  const loanIds = Array.from(acc.values()).map((r) => r.loanId)
+  if (loanIds.length > 0) {
+    const transfersPendientes = await prisma.payment.findMany({
+      where: {
+        loanId: { in: loanIds },
+        metodoPago: 'TRANSFER',
+        statusTransferencia: 'PENDIENTE',
+        canceledAt: null,
+      },
+      select: { loanId: true, clientId: true, monto: true },
+    })
+    for (const t of transfersPendientes) {
+      // Buscamos por (clientId, loanId) para que si un cliente tiene
+      // varios loans, los pendientes de cada loan se apliquen al que
+      // corresponde.
+      const key = `${t.clientId}::${t.loanId}`
+      const row = acc.get(key)
+      if (row) row.transfPendientes += Number(t.monto)
+    }
+  }
+
+  // Quedarnos solo con los que, después de restar transferencias
+  // pendientes de validar, sigan debiendo algo Y tengan calendario
+  // vigente. Sin ese segundo requisito entraban clientes cuyo
+  // préstamo ya terminó el plan y quedó colgado sin liquidar.
+  let rows = Array.from(acc.values()).filter((r) => {
+    if (r.cuotasVencidas <= 0) return false
+    if (r.proximaVence === null) return false
+    // Si las transferencias pendientes cubren o superan el pendiente,
+    // el cliente en la práctica ya pagó y solo falta validar.
+    if (r.transfPendientes >= r.pendiente) return false
+    return true
+  })
 
   if (q) {
     rows = rows.filter((r) =>
@@ -196,10 +226,11 @@ export default async function ClientesEnAtrasoPage({
       coord = { cobradorId: r.cobradorId, cobradorNombre: r.cobradorNombre, rows: [], totalPendiente: 0, totalClientes: 0 }
       suc.coords.push(coord)
     }
+    const saldoReal = Math.max(0, r.pendiente - r.transfPendientes)
     coord.rows.push(r)
-    coord.totalPendiente += r.pendiente
+    coord.totalPendiente += saldoReal
     coord.totalClientes  += 1
-    suc.totalPendiente  += r.pendiente
+    suc.totalPendiente  += saldoReal
     suc.totalClientes   += 1
     porSuc.set(r.branchId, suc)
   }
@@ -232,7 +263,10 @@ export default async function ClientesEnAtrasoPage({
   })
 
   const totalClientesTodo = rows.length
-  const totalPendienteTodo = rows.reduce((s, r) => s + r.pendiente, 0)
+  const totalPendienteTodo = rows.reduce(
+    (s, r) => s + Math.max(0, r.pendiente - r.transfPendientes),
+    0,
+  )
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
@@ -377,6 +411,7 @@ export default async function ClientesEnAtrasoPage({
                               r.diasAtraso >= 30 ? 'text-rose-400'
                               : r.diasAtraso >= 7 ? 'text-amber-400'
                               : 'text-amber-300'
+                            const saldoReal = Math.max(0, r.pendiente - r.transfPendientes)
                             return (
                               <tr key={`${r.clientId}-${r.loanId}`} className="hover:bg-muted/20">
                                 <td className="px-3 py-1.5 font-medium">{r.nombre}</td>
@@ -393,7 +428,12 @@ export default async function ClientesEnAtrasoPage({
                                   {r.diasAtraso} d
                                 </td>
                                 <td className="px-3 py-1.5 text-right tabular-nums font-semibold text-rose-300">
-                                  {formatMoney(r.pendiente)}
+                                  {formatMoney(saldoReal)}
+                                  {r.transfPendientes > 0 && (
+                                    <div className="text-[10px] font-normal text-amber-400">
+                                      −{formatMoney(r.transfPendientes)} en validación
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="px-3 py-1.5 text-right">
                                   <Link href={`/clientes/${r.clientId}`} className="text-primary-400 hover:underline text-xs">

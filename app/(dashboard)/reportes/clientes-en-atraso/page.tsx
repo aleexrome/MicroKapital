@@ -13,7 +13,7 @@ import {
 import { formatMoney } from '@/lib/utils'
 import { loanNotDeletedWhere, scopedLoanWhere } from '@/lib/access'
 import { isOverdue } from '@/lib/schedule'
-import { todayMx } from '@/lib/timezone'
+import { todayMx, inicioSemanaMk } from '@/lib/timezone'
 
 const ALLOWED_ROLES = [
   'DIRECTOR_GENERAL', 'DIRECTOR_COMERCIAL', 'SUPER_ADMIN',
@@ -121,13 +121,20 @@ export default async function ClientesEnAtrasoPage({
   type ClientLoanKey = string
   const acc = new Map<ClientLoanKey, Row>()
   const hoy = todayMx()
+  // Inicio de la semana MK en curso (sábado 00:00 CDMX). Las cuotas
+  // cuya fechaVencimiento >= este timestamp son "de esta semana" —
+  // el DG pidió no reportarlas como atraso porque todavía el coord
+  // tiene días hábiles para cobrarlas. Solo nos importan las que
+  // vienen arrastradas de SEMANAS ANTERIORES.
+  const inicioSemMk = inicioSemanaMk(hoy)
 
   for (const s of schedules) {
     const yaVencida = isOverdue(s)
+    const esDeSemanasAnteriores = s.fechaVencimiento.getTime() < inicioSemMk.getTime()
     const key: ClientLoanKey = `${s.loan.client.id}::${s.loan.id}`
     const existente = acc.get(key)
 
-    if (yaVencida) {
+    if (yaVencida && esDeSemanasAnteriores) {
       const dias = Math.max(
         0,
         Math.floor((hoy.getTime() - new Date(s.fechaVencimiento).getTime()) / (24 * 60 * 60 * 1000)),

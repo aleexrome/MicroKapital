@@ -206,10 +206,22 @@ export async function getReporteEjecutivoSemanal(
     }
   }
 
-  // Pactado + Recuperado — MISMA query/lógica que /rutas
+  // Pactado + Recuperado — MISMA query/lógica que /rutas.
+  // El reporte ejecutivo siempre es sobre la semana en curso, así que
+  // SIEMPRE incluye rezagos de semanas anteriores (política DG
+  // 2026-12-28). Si en algún futuro se extiende a semanas pasadas,
+  // el OR del rezago debe gatear por esSemanaEnCurso(saturday).
   const schedulesSemana = await prisma.paymentSchedule.findMany({
     where: {
-      fechaVencimiento: { gte: saturday, lte: friday },
+      OR: [
+        {
+          fechaVencimiento: { gte: saturday, lte: friday },
+        },
+        {
+          fechaVencimiento: { lt: saturday },
+          estado: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
+        },
+      ],
       // FINANCIADO se filtra en código (ver loop), para hacer explícito
       // qué se descarta — igual que /rutas.
       loan: {

@@ -98,10 +98,21 @@ export default async function RutasPage() {
   const periodoStart = semanas[semanas.length - 1]
   const periodoEnd   = getFriday(semanas[0])
 
+  // Rezagos arrastrados a la semana en curso (política DG 2026-12-28):
+  // schedules que vencieron ANTES del periodo visible pero siguen sin
+  // cerrarse. Se suman SOLO a la tarjeta de la semana en curso en el
+  // loop de abajo. Para semanas pasadas los números son los originales,
+  // para no mover bonos / cobranza ya reportados.
   const [allSchedules, allLoans] = await Promise.all([
     prisma.paymentSchedule.findMany({
       where: {
-        fechaVencimiento: { gte: periodoStart, lte: periodoEnd },
+        OR: [
+          { fechaVencimiento: { gte: periodoStart, lte: periodoEnd } },
+          {
+            fechaVencimiento: { lt: periodoStart },
+            estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+          },
+        ],
         // FINANCIADO se filtra abajo en el cálculo — no cuenta en meta
         // ni cobrado (ese dinero no entró, se financió con renovación).
         loan: {
@@ -166,7 +177,16 @@ export default async function RutasPage() {
     //     del ciclo semanal, no ingresos del día.
     const wSchedules = allSchedules.filter((s) => {
       const d = new Date(s.fechaVencimiento)
-      return d >= saturday && d <= friday && s.estado !== 'FINANCIADO'
+      if (d >= saturday && d <= friday && s.estado !== 'FINANCIADO') return true
+      // Rezagos arrastrados a la tarjeta de la semana EN CURSO:
+      // vencieron antes del sábado y siguen sin cerrarse. Para semanas
+      // pasadas los rezagos NO se incluyen (bonos ya reportados).
+      if (
+        isCurrent &&
+        d < saturday &&
+        (s.estado === 'PENDING' || s.estado === 'OVERDUE' || s.estado === 'PARTIAL')
+      ) return true
+      return false
     })
 
     const totalAPagar = wSchedules.reduce(

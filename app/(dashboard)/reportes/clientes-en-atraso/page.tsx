@@ -24,6 +24,109 @@ const TIPO_LABEL: Record<string, string> = {
   SOLIDARIO: 'Solidario', INDIVIDUAL: 'Individual', AGIL: 'Ágil', FIDUCIARIO: 'Fiduciario',
 }
 
+function renderSucursales(sucursales: Sucursal[], mensajeVacio: string) {
+  if (sucursales.length === 0) {
+    return (
+      <Card className="p-8 text-center text-sm text-muted-foreground">
+        {mensajeVacio}
+      </Card>
+    )
+  }
+  return (
+    <div className="space-y-3">
+      {sucursales.map((suc) => (
+        <details key={suc.branchId} open className="rounded-2xl border border-border/50 bg-background/40">
+          <summary className="cursor-pointer select-none px-4 py-3 flex items-center justify-between flex-wrap gap-2 hover:bg-muted/20 rounded-2xl">
+            <div className="flex items-center gap-2">
+              <ChevronDown className="h-4 w-4 text-muted-foreground" />
+              <Building2 className="h-4 w-4 text-muted-foreground" />
+              <span className="font-semibold">{suc.branchNombre}</span>
+              <span className="text-xs text-muted-foreground">
+                {suc.totalClientes} client{suc.totalClientes === 1 ? 'e' : 'es'} · {suc.coords.length} coord
+              </span>
+            </div>
+            <div className="text-right">
+              <Badge variant="outline" className="text-rose-300 border-rose-500/40 bg-rose-500/5">
+                {formatMoney(suc.totalPendiente)}
+              </Badge>
+            </div>
+          </summary>
+          <div className="p-4 pt-0 space-y-3">
+            {suc.coords.map((cob) => (
+              <details key={cob.cobradorId} open className="rounded-md border border-border/40">
+                <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between gap-2 hover:bg-muted/20">
+                  <span className="flex items-center gap-2">
+                    <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span className="font-medium">{cob.cobradorNombre}</span>
+                    <span className="text-muted-foreground">({cob.totalClientes})</span>
+                  </span>
+                  <span className="text-rose-300 font-semibold tabular-nums">
+                    {formatMoney(cob.totalPendiente)}
+                  </span>
+                </summary>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/20 text-[11px] uppercase text-muted-foreground">
+                      <tr>
+                        <th className="text-left px-3 py-1.5 font-medium">Cliente</th>
+                        <th className="text-left px-3 py-1.5 font-medium">Teléfono</th>
+                        <th className="text-left px-3 py-1.5 font-medium">Tipo</th>
+                        <th className="text-center px-3 py-1.5 font-medium">Cuotas vencidas</th>
+                        <th className="text-center px-3 py-1.5 font-medium">Días atraso</th>
+                        <th className="text-right px-3 py-1.5 font-medium">Para al corriente</th>
+                        <th className="px-3 py-1.5 w-24" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/30">
+                      {cob.rows.map((r) => {
+                        const diasColor =
+                          r.diasAtraso >= 30 ? 'text-rose-400'
+                          : r.diasAtraso >= 7 ? 'text-amber-400'
+                          : 'text-amber-300'
+                        const saldoReal = Math.max(0, r.pendiente - r.transfPendientes)
+                        return (
+                          <tr key={`${r.clientId}-${r.loanId}`} className="hover:bg-muted/20">
+                            <td className="px-3 py-1.5 font-medium">{r.nombre}</td>
+                            <td className="px-3 py-1.5 text-xs text-muted-foreground">
+                              {r.telefono ? (
+                                <a href={`tel:${r.telefono}`} className="inline-flex items-center gap-1 hover:text-foreground">
+                                  <Phone className="h-3 w-3" /> {r.telefono}
+                                </a>
+                              ) : '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-xs">{TIPO_LABEL[r.tipo] ?? r.tipo}</td>
+                            <td className="px-3 py-1.5 text-center font-semibold tabular-nums">{r.cuotasVencidas}</td>
+                            <td className={`px-3 py-1.5 text-center font-semibold tabular-nums ${diasColor}`}>
+                              {r.diasAtraso} d
+                            </td>
+                            <td className="px-3 py-1.5 text-right tabular-nums font-semibold text-rose-300">
+                              {formatMoney(saldoReal)}
+                              {r.transfPendientes > 0 && (
+                                <div className="text-[10px] font-normal text-amber-400">
+                                  −{formatMoney(r.transfPendientes)} en validación
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-1.5 text-right">
+                              <Link href={`/clientes/${r.clientId}`} className="text-primary-400 hover:underline text-xs">
+                                Ver ficha →
+                              </Link>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            ))}
+          </div>
+        </details>
+      ))}
+    </div>
+  )
+}
+
 type Row = {
   clientId:       string
   nombre:         string
@@ -36,6 +139,7 @@ type Row = {
   cobradorNombre: string
   cuotasVencidas: number
   diasAtraso:     number       // del vencimiento más antiguo
+  diasAtrasoMin:  number       // del vencimiento más RECIENTE (para "calendario recién vencido")
   pendiente:      number       // monto esperado - pagado de las vencidas (lo que necesitaría pagar para ponerse al corriente HOY)
   transfPendientes: number     // suma de transferencias del loan con statusTransferencia=PENDIENTE (se restan al pendiente)
   proximaVence:   string | null // ISO de la próxima cuota aún no vencida (para contexto de "esta semana")
@@ -144,7 +248,8 @@ export default async function ClientesEnAtrasoPage({
       if (existente) {
         existente.cuotasVencidas += 1
         existente.pendiente += faltante
-        if (dias > existente.diasAtraso) existente.diasAtraso = dias
+        if (dias > existente.diasAtraso)   existente.diasAtraso = dias
+        if (dias < existente.diasAtrasoMin) existente.diasAtrasoMin = dias
       } else {
         acc.set(key, {
           clientId:       s.loan.client.id,
@@ -158,6 +263,7 @@ export default async function ClientesEnAtrasoPage({
           cobradorNombre: s.loan.cobrador.nombre,
           cuotasVencidas: 1,
           diasAtraso:     dias,
+          diasAtrasoMin:  dias,
           pendiente:      faltante,
           transfPendientes: 0,
           proximaVence:   null,
@@ -198,59 +304,66 @@ export default async function ClientesEnAtrasoPage({
     }
   }
 
-  // Quedarnos solo con los que, después de restar transferencias
-  // pendientes de validar, sigan debiendo algo Y tengan calendario
-  // vigente. Sin ese segundo requisito entraban clientes cuyo
-  // préstamo ya terminó el plan y quedó colgado sin liquidar.
-  let rows = Array.from(acc.values()).filter((r) => {
+  // Después de restar transferencias pendientes, partimos en 2 cubetas:
+  //  1) Calendario vigente — todavía le quedan pagos a futuro.
+  //  2) Calendario recién vencido — plan ya terminó pero la última
+  //     cuota venció hace ≤ 14 días. Aún recuperables.
+  // Los calendarios vencidos más antiguos (>14 d) no entran: son
+  // defaulted y van por otro flujo.
+  const base = Array.from(acc.values()).filter((r) => {
     if (r.cuotasVencidas <= 0) return false
-    if (r.proximaVence === null) return false
-    // Si las transferencias pendientes cubren o superan el pendiente,
-    // el cliente en la práctica ya pagó y solo falta validar.
     if (r.transfPendientes >= r.pendiente) return false
     return true
   })
+  let rows = base.filter((r) => r.proximaVence !== null)
+  let rowsRecienVencido = base.filter(
+    (r) => r.proximaVence === null && r.diasAtrasoMin <= 14,
+  )
 
   if (q) {
-    rows = rows.filter((r) =>
-      r.nombre.toLowerCase().includes(q) ||
-      (r.telefono ?? '').includes(q),
-    )
+    const match = (r: Row) =>
+      r.nombre.toLowerCase().includes(q) || (r.telefono ?? '').includes(q)
+    rows = rows.filter(match)
+    rowsRecienVencido = rowsRecienVencido.filter(match)
   }
 
-  // Agrupar por sucursal → coord.
-  const porSuc = new Map<string, Sucursal>()
-  for (const r of rows) {
-    const suc = porSuc.get(r.branchId) ?? {
-      branchId:     r.branchId,
-      branchNombre: r.branchNombre,
-      coords:       [] as Grupo[],
-      totalPendiente: 0,
-      totalClientes:  0,
+  function agruparPorSuc(src: Row[]): Sucursal[] {
+    const porSuc = new Map<string, Sucursal>()
+    for (const r of src) {
+      const suc = porSuc.get(r.branchId) ?? {
+        branchId:     r.branchId,
+        branchNombre: r.branchNombre,
+        coords:       [] as Grupo[],
+        totalPendiente: 0,
+        totalClientes:  0,
+      }
+      let coord = suc.coords.find((c) => c.cobradorId === r.cobradorId)
+      if (!coord) {
+        coord = { cobradorId: r.cobradorId, cobradorNombre: r.cobradorNombre, rows: [], totalPendiente: 0, totalClientes: 0 }
+        suc.coords.push(coord)
+      }
+      const saldoReal = Math.max(0, r.pendiente - r.transfPendientes)
+      coord.rows.push(r)
+      coord.totalPendiente += saldoReal
+      coord.totalClientes  += 1
+      suc.totalPendiente  += saldoReal
+      suc.totalClientes   += 1
+      porSuc.set(r.branchId, suc)
     }
-    let coord = suc.coords.find((c) => c.cobradorId === r.cobradorId)
-    if (!coord) {
-      coord = { cobradorId: r.cobradorId, cobradorNombre: r.cobradorNombre, rows: [], totalPendiente: 0, totalClientes: 0 }
-      suc.coords.push(coord)
+    // Ordenar: dentro de cada coord, por días de atraso desc. Dentro
+    // de sucursal, coords con más monto pendiente primero. Sucursales
+    // por # de clientes desc (así las zonas con más rezago salen arriba).
+    const sucursales = Array.from(porSuc.values())
+    for (const suc of sucursales) {
+      for (const c of suc.coords) c.rows.sort((a, b) => b.diasAtraso - a.diasAtraso || b.pendiente - a.pendiente)
+      suc.coords.sort((a, b) => b.totalPendiente - a.totalPendiente || a.cobradorNombre.localeCompare(b.cobradorNombre))
     }
-    const saldoReal = Math.max(0, r.pendiente - r.transfPendientes)
-    coord.rows.push(r)
-    coord.totalPendiente += saldoReal
-    coord.totalClientes  += 1
-    suc.totalPendiente  += saldoReal
-    suc.totalClientes   += 1
-    porSuc.set(r.branchId, suc)
+    sucursales.sort((a, b) => b.totalClientes - a.totalClientes || a.branchNombre.localeCompare(b.branchNombre))
+    return sucursales
   }
 
-  // Ordenar: dentro de cada coord, por días de atraso desc. Dentro de
-  // sucursal, coords con más monto pendiente primero. Sucursales por
-  // # de clientes desc (así las zonas con más rezago salen arriba).
-  const sucursales = Array.from(porSuc.values())
-  for (const suc of sucursales) {
-    for (const c of suc.coords) c.rows.sort((a, b) => b.diasAtraso - a.diasAtraso || b.pendiente - a.pendiente)
-    suc.coords.sort((a, b) => b.totalPendiente - a.totalPendiente || a.cobradorNombre.localeCompare(b.cobradorNombre))
-  }
-  sucursales.sort((a, b) => b.totalClientes - a.totalClientes || a.branchNombre.localeCompare(b.branchNombre))
+  const sucursales = agruparPorSuc(rows)
+  const sucursalesRecienVencido = agruparPorSuc(rowsRecienVencido)
 
   // Para los filtros: lista de sucursales y lista de coordinadores.
   const todasSucursales = await prisma.branch.findMany({
@@ -274,6 +387,11 @@ export default async function ClientesEnAtrasoPage({
     (s, r) => s + Math.max(0, r.pendiente - r.transfPendientes),
     0,
   )
+  const totalRecienVencido = rowsRecienVencido.length
+  const totalPendienteRecienVencido = rowsRecienVencido.reduce(
+    (s, r) => s + Math.max(0, r.pendiente - r.transfPendientes),
+    0,
+  )
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
@@ -292,12 +410,12 @@ export default async function ClientesEnAtrasoPage({
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Card className="p-4">
           <div className="flex items-center gap-3">
             <div className="rounded-xl p-2 bg-amber-500/15"><AlertTriangle className="h-5 w-5 text-amber-400" /></div>
             <div>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Clientes en atraso</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Vigentes en atraso</p>
               <p className="text-2xl font-bold">{totalClientesTodo}</p>
             </div>
           </div>
@@ -306,8 +424,20 @@ export default async function ClientesEnAtrasoPage({
           <div className="flex items-center gap-3">
             <div className="rounded-xl p-2 bg-rose-500/15"><AlertTriangle className="h-5 w-5 text-rose-400" /></div>
             <div>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Para ponerse al corriente</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Para al corriente</p>
               <p className="text-2xl font-bold">{formatMoney(totalPendienteTodo)}</p>
+            </div>
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="flex items-center gap-3">
+            <div className="rounded-xl p-2 bg-orange-500/15"><AlertTriangle className="h-5 w-5 text-orange-400" /></div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Recién vencidos (≤2 sem)</p>
+              <p className="text-2xl font-bold">{totalRecienVencido}</p>
+              {totalRecienVencido > 0 && (
+                <p className="text-[10px] text-orange-300 tabular-nums">{formatMoney(totalPendienteRecienVencido)}</p>
+              )}
             </div>
           </div>
         </Card>
@@ -363,103 +493,27 @@ export default async function ClientesEnAtrasoPage({
         )}
       </form>
 
-      {sucursales.length === 0 ? (
-        <Card className="p-8 text-center text-sm text-muted-foreground">
-          Nadie en atraso con los filtros actuales.
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {sucursales.map((suc) => (
-            <details key={suc.branchId} open className="rounded-2xl border border-border/50 bg-background/40">
-              <summary className="cursor-pointer select-none px-4 py-3 flex items-center justify-between flex-wrap gap-2 hover:bg-muted/20 rounded-2xl">
-                <div className="flex items-center gap-2">
-                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  <Building2 className="h-4 w-4 text-muted-foreground" />
-                  <span className="font-semibold">{suc.branchNombre}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {suc.totalClientes} client{suc.totalClientes === 1 ? 'e' : 'es'} · {suc.coords.length} coord
-                  </span>
-                </div>
-                <div className="text-right">
-                  <Badge variant="outline" className="text-rose-300 border-rose-500/40 bg-rose-500/5">
-                    {formatMoney(suc.totalPendiente)}
-                  </Badge>
-                </div>
-              </summary>
-              <div className="p-4 pt-0 space-y-3">
-                {suc.coords.map((cob) => (
-                  <details key={cob.cobradorId} open className="rounded-md border border-border/40">
-                    <summary className="cursor-pointer select-none px-3 py-2 text-xs flex items-center justify-between gap-2 hover:bg-muted/20">
-                      <span className="flex items-center gap-2">
-                        <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span className="font-medium">{cob.cobradorNombre}</span>
-                        <span className="text-muted-foreground">({cob.totalClientes})</span>
-                      </span>
-                      <span className="text-rose-300 font-semibold tabular-nums">
-                        {formatMoney(cob.totalPendiente)}
-                      </span>
-                    </summary>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead className="bg-muted/20 text-[11px] uppercase text-muted-foreground">
-                          <tr>
-                            <th className="text-left px-3 py-1.5 font-medium">Cliente</th>
-                            <th className="text-left px-3 py-1.5 font-medium">Teléfono</th>
-                            <th className="text-left px-3 py-1.5 font-medium">Tipo</th>
-                            <th className="text-center px-3 py-1.5 font-medium">Cuotas vencidas</th>
-                            <th className="text-center px-3 py-1.5 font-medium">Días atraso</th>
-                            <th className="text-right px-3 py-1.5 font-medium">Para al corriente</th>
-                            <th className="px-3 py-1.5 w-24" />
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border/30">
-                          {cob.rows.map((r) => {
-                            const diasColor =
-                              r.diasAtraso >= 30 ? 'text-rose-400'
-                              : r.diasAtraso >= 7 ? 'text-amber-400'
-                              : 'text-amber-300'
-                            const saldoReal = Math.max(0, r.pendiente - r.transfPendientes)
-                            return (
-                              <tr key={`${r.clientId}-${r.loanId}`} className="hover:bg-muted/20">
-                                <td className="px-3 py-1.5 font-medium">{r.nombre}</td>
-                                <td className="px-3 py-1.5 text-xs text-muted-foreground">
-                                  {r.telefono ? (
-                                    <a href={`tel:${r.telefono}`} className="inline-flex items-center gap-1 hover:text-foreground">
-                                      <Phone className="h-3 w-3" /> {r.telefono}
-                                    </a>
-                                  ) : '—'}
-                                </td>
-                                <td className="px-3 py-1.5 text-xs">{TIPO_LABEL[r.tipo] ?? r.tipo}</td>
-                                <td className="px-3 py-1.5 text-center font-semibold tabular-nums">{r.cuotasVencidas}</td>
-                                <td className={`px-3 py-1.5 text-center font-semibold tabular-nums ${diasColor}`}>
-                                  {r.diasAtraso} d
-                                </td>
-                                <td className="px-3 py-1.5 text-right tabular-nums font-semibold text-rose-300">
-                                  {formatMoney(saldoReal)}
-                                  {r.transfPendientes > 0 && (
-                                    <div className="text-[10px] font-normal text-amber-400">
-                                      −{formatMoney(r.transfPendientes)} en validación
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="px-3 py-1.5 text-right">
-                                  <Link href={`/clientes/${r.clientId}`} className="text-primary-400 hover:underline text-xs">
-                                    Ver ficha →
-                                  </Link>
-                                </td>
-                              </tr>
-                            )
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </details>
-                ))}
-              </div>
-            </details>
-          ))}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2 border-b border-border/50 pb-2">
+          <AlertTriangle className="h-5 w-5 text-rose-400" />
+          <h2 className="text-base font-bold">Con calendario vigente</h2>
+          <span className="text-xs text-muted-foreground">
+            ({totalClientesTodo}) · Todavía les quedan cuotas a futuro — recuperables esta semana
+          </span>
         </div>
-      )}
+        {renderSucursales(sucursales, 'Nadie en atraso con los filtros actuales.')}
+      </section>
+
+      <section className="space-y-3">
+        <div className="flex items-center gap-2 border-b border-border/50 pb-2">
+          <AlertTriangle className="h-5 w-5 text-orange-400" />
+          <h2 className="text-base font-bold">Calendario recién vencido (≤ 2 semanas)</h2>
+          <span className="text-xs text-muted-foreground">
+            ({totalRecienVencido}) · Plan de pagos ya terminó pero la última cuota venció hace 14 días o menos
+          </span>
+        </div>
+        {renderSucursales(sucursalesRecienVencido, 'Ningún cliente con calendario recién vencido en esta ventana.')}
+      </section>
     </div>
   )
 }

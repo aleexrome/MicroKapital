@@ -139,6 +139,11 @@ export function CobrosFilterableSection({
                   >
                     <RowIcon isCobrado={isCobrado} isPartial={isPartial} isVencido={isVencido} isFinanciado={isFinanciado} />
                     <span className="flex-1 min-w-0 truncate font-medium">{r.clientNombre}</span>
+                    {r.atrasado && !isCobrado && (
+                      <Badge variant="outline" className="text-[10px] shrink-0 border-amber-500/60 bg-amber-500/15 text-amber-700" title={`Cuota de semana anterior — vencía ${new Date(r.fechaVencimiento).toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit' })}`}>
+                        Atrasado
+                      </Badge>
+                    )}
                     <Badge variant="outline" className="text-xs shrink-0">{TIPO_LABEL[r.tipo] ?? r.tipo}</Badge>
                     <span className="font-semibold w-20 text-right shrink-0">{formatMoney(r.montoEsperado)}</span>
                     <span className={`text-xs w-20 text-right shrink-0 ${

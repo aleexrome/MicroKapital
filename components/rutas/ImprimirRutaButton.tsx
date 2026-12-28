@@ -26,6 +26,11 @@ export interface RutaCobroRow {
   // Se muestra como "Financiado" en morado; NO cuenta en meta ni en
   // cobrado porque ese dinero no entró a la empresa.
   financiado?: boolean
+  // true si la cuota es de una semana anterior (atraso arrastrado).
+  // Se inyecta a la ruta de la semana EN CURSO como "a cobrar
+  // también" — sube el totalAPagar visible al coord. El coord lo
+  // reconoce por un chip "Atrasado" en la lista.
+  atrasado?: boolean
   // Nombre del grupo solidario, para agrupar visualmente en la lista
   // impresa. null/undefined para créditos no solidarios.
   nombreGrupo?: string | null

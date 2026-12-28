@@ -560,7 +560,7 @@ export default async function RutaDetallePage({
         ? prisma.paymentSchedule.findMany({
             where: {
               fechaVencimiento: { lt: saturday },
-              estado: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
+              estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
               loan: {
                 ...loanFilterBase,
                 companyId: companyId!,
@@ -853,7 +853,17 @@ export default async function RutaDetallePage({
     const [wSchedules, wLoans] = await Promise.all([
       prisma.paymentSchedule.findMany({
         where: {
-          fechaVencimiento: { gte: saturday, lte: friday },
+          // Pactado de la semana en curso + rezagos arrastrados (solo
+          // cuando es la semana actual — ver política DG 2026-12-28).
+          OR: [
+            { fechaVencimiento: { gte: saturday, lte: friday } },
+            ...(isCurrentWeek
+              ? [{
+                  fechaVencimiento: { lt: saturday },
+                  estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+                }]
+              : []),
+          ],
           // FINANCIADO se incluye: llega a la lista pero no cuenta en
           // meta ni cobrado (ver calcCobranza).
           loan: {
@@ -1114,7 +1124,17 @@ export default async function RutaDetallePage({
     const [wSchedules, wLoans] = await Promise.all([
       prisma.paymentSchedule.findMany({
         where: {
-          fechaVencimiento: { gte: saturday, lte: friday },
+          // Pactado de la semana en curso + rezagos arrastrados (solo
+          // en semana actual — política DG 2026-12-28).
+          OR: [
+            { fechaVencimiento: { gte: saturday, lte: friday } },
+            ...(isCurrentWeek
+              ? [{
+                  fechaVencimiento: { lt: saturday },
+                  estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+                }]
+              : []),
+          ],
           // FINANCIADO se incluye: llega a la lista pero no cuenta en
           // meta ni cobrado (ver calcCobranza).
           loan: {

@@ -63,11 +63,27 @@ export async function cobranzaSemanalPorUsuario(
   companyId: string,
   weekStart: Date,
   weekEnd: Date,
+  options: { includeRezagos?: boolean } = {},
 ): Promise<Map<string, number>> {
+  // Política DG: cuando se pida la semana en curso, también cuenta
+  // como pactado el rezago (schedules con fechaVencimiento < weekStart
+  // que siguen sin cerrarse). Para semanas pasadas NO se activa para
+  // no modificar el pactado histórico.
+  const { includeRezagos = false } = options
   const schedules = await prisma.paymentSchedule.findMany({
     where: {
-      fechaVencimiento: { gte: weekStart, lte: weekEnd },
-      estado: { not: 'FINANCIADO' },
+      OR: [
+        {
+          fechaVencimiento: { gte: weekStart, lte: weekEnd },
+          estado: { not: 'FINANCIADO' },
+        },
+        ...(includeRezagos
+          ? [{
+              fechaVencimiento: { lt: weekStart },
+              estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+            }]
+          : []),
+      ],
       loan: {
         companyId,
         estado: { in: ['ACTIVE', 'LIQUIDATED', 'DEFAULTED'] },

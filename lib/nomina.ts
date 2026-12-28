@@ -6,6 +6,7 @@ import {
   normalizarNombre,
   type Perfil,
 } from '@/lib/cobranza-semanal'
+import { esSemanaEnCurso } from '@/lib/rezagos'
 
 /**
  * Cálculo de nómina semanal (sábado a viernes 14:00 CDMX).
@@ -235,8 +236,23 @@ export async function calcularNominaSemana(
     }),
     prisma.paymentSchedule.findMany({
       where: {
-        fechaVencimiento: { gte: saturday, lte: friday },
-        estado: { not: 'FINANCIADO' },
+        // Pactado de la semana: schedules de la semana en curso +
+        // (si es la semana en curso) rezagos arrastrados — cuotas
+        // que vencieron antes del sábado y siguen sin cerrarse.
+        // Política DG 2026-12-28. Para semanas pasadas los rezagos
+        // NO se incluyen para no alterar bonos ya reportados.
+        OR: [
+          {
+            fechaVencimiento: { gte: saturday, lte: friday },
+            estado: { not: 'FINANCIADO' as const },
+          },
+          ...(esSemanaEnCurso(saturday)
+            ? [{
+                fechaVencimiento: { lt: saturday },
+                estado: { in: ['PENDING' as const, 'OVERDUE' as const, 'PARTIAL' as const] },
+              }]
+            : []),
+        ],
         loan: { companyId, estado: { in: ['ACTIVE', 'LIQUIDATED', 'DEFAULTED'] } },
       },
       select: {

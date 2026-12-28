@@ -491,7 +491,7 @@ export default async function RutaDetallePage({
       ? { branchId: { in: targetBranchIds } }
       : { cobradorId: targetUserId }
 
-    const [schedules, loans] = await Promise.all([
+    const [schedules, loans, schedulesAtrasados] = await Promise.all([
       prisma.paymentSchedule.findMany({
         where: {
           fechaVencimiento: { gte: saturday, lte: friday },
@@ -550,6 +550,46 @@ export default async function RutaDetallePage({
         },
         orderBy: { fechaDesembolso: 'asc' },
       }),
+      // Rezagos: cuotas que vencieron en semanas ANTERIORES y no están
+      // cerradas. Se agregan a la ruta de la semana EN CURSO como
+      // "a cobrar también" (sube el total a pagar visible al coord).
+      // Para semanas pasadas no las traemos — ese histórico se queda
+      // tal cual estaba, para que nómina/reportes no cambien
+      // retroactivamente.
+      isCurrentWeek
+        ? prisma.paymentSchedule.findMany({
+            where: {
+              fechaVencimiento: { lt: saturday },
+              estado: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
+              loan: {
+                ...loanFilterBase,
+                companyId: companyId!,
+                estado: 'ACTIVE',
+                AND: [loanNotDeletedWhere],
+              },
+            },
+            select: {
+              id: true,
+              numeroPago: true,
+              montoEsperado: true,
+              montoPagado: true,
+              estado: true,
+              fechaVencimiento: true,
+              payments: {
+                where:  { canceledAt: null },
+                select: { monto: true, fechaHora: true },
+              },
+              loan: {
+                select: {
+                  tipo: true,
+                  client: { select: { nombreCompleto: true } },
+                  loanGroup: { select: { nombre: true } },
+                },
+              },
+            },
+            orderBy: [{ fechaVencimiento: 'asc' }, { id: 'asc' }],
+          })
+        : Promise.resolve([] as never[]),
     ])
 
     // ── Filtro opcional por día (?d=YYYY-MM-DD) ─────────────────────────
@@ -573,9 +613,19 @@ export default async function RutaDetallePage({
       ? loans.filter((l) => l.fechaDesembolso && toDayKey(new Date(l.fechaDesembolso)) === dayFilter)
       : loans
 
-    const { totalAPagar, totalCobrado, cobradosCount, scheduleCount: pactadosCount } = calcCobranza(filteredSchedules, saturday, friday)
+    // Los rezagos de semanas anteriores NO se filtran por día (vencieron
+    // en otra semana, no caen en ningún chip de día). Se suman tal cual
+    // al cálculo y a la lista. Si hay filtro de día activo, el coord
+    // los sigue viendo abajo como "a cobrar hoy también porque arrastra".
+    const todosSchedules = [...filteredSchedules, ...schedulesAtrasados]
+
+    const { totalAPagar, totalCobrado, cobradosCount, scheduleCount: pactadosCount } = calcCobranza(todosSchedules, saturday, friday)
     const colocacion = filteredLoans.reduce((s, l) => s + Number(l.capital), 0)
-    const metaTarget = metaColocacion(totalAPagar)
+    // Meta de colocación se queda sobre el pactado de la semana en curso
+    // (no del rezago) — el rezago no es "nuevo pactado" para medir meta.
+    const metaTarget = metaColocacion(
+      calcCobranza(filteredSchedules, saturday, friday).totalAPagar,
+    )
     const cobranzaPct = calcPct(totalCobrado, totalAPagar)
     const metaPct     = calcPct(colocacion, metaTarget)
 
@@ -584,11 +634,12 @@ export default async function RutaDetallePage({
     // montoEsperado. Sin importar cuándo entró el dinero — rutas mide
     // cumplimiento del ciclo semanal, no ingresos del día. La suma
     // renglón por renglón cuadra con el KPI.
-    const printCobros: RutaCobroRow[] = filteredSchedules.map((s) => {
+    const printCobros: RutaCobroRow[] = todosSchedules.map((s) => {
       const financiado = s.estado === 'FINANCIADO'
       const paidTotal = s.payments.reduce((acc, p) => acc + Number(p.monto), 0)
       const esperado = Number(s.montoEsperado)
       const montoCobrado = financiado ? 0 : Math.min(paidTotal, esperado)
+      const atrasado = new Date(s.fechaVencimiento).getTime() < saturday.getTime()
       return {
         clientNombre:  s.loan.client.nombreCompleto,
         tipo:          s.loan.tipo,
@@ -598,6 +649,7 @@ export default async function RutaDetallePage({
         montoCobrado,
         estado:        s.estado,
         financiado,
+        atrasado,
         nombreGrupo:   s.loan.loanGroup?.nombre ?? null,
       }
     })

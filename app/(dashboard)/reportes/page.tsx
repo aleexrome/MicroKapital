@@ -87,6 +87,16 @@ const REPORTES: ReporteCard[] = [
     iconText: 'text-rose-400',
   },
   {
+    href: '/reportes/clientes-en-atraso',
+    titulo: 'Clientes activos en atraso',
+    descripcion: 'Lista por sucursal y coordinador de clientes con préstamo activo y cuotas vencidas. Para armar llamadas / visitas y recuperar al corriente esta semana.',
+    icon: AlertTriangle,
+    color: 'border-amber-500/40',
+    iconBg: 'bg-amber-500/15',
+    iconText: 'text-amber-300',
+    soloRoles: ['DIRECTOR_GENERAL', 'DIRECTOR_COMERCIAL', 'SUPER_ADMIN', 'MESA_CONTROL', 'GERENTE_ZONAL', 'GERENTE'],
+  },
+  {
     href: '/reportes/moras',
     titulo: 'Multas y moras cobradas',
     descripcion: 'Multas de $200 (mismo día > 2 pm) y moras de $500 (día siguiente) generadas y cobradas.',

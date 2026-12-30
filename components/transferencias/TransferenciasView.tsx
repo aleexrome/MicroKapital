@@ -68,7 +68,15 @@ export function TransferenciasView({ rows, puedeVerificar, rol, userId }: Props)
   // DG/DC/SUPER_ADMIN ven todo como referencia global.
   const esAdmin = rol === 'DIRECTOR_GENERAL' || rol === 'DIRECTOR_COMERCIAL' || rol === 'SUPER_ADMIN'
   const mostrarFiltros = esAdmin || rol === 'MESA_CONTROL'
-  const enScope = (r: TransferRow) => esAdmin || r.puedeVerificar
+  // Scope visual:
+  // - esAdmin (DG/DC/SA) y MC: ven todo (su scope backend ya está acotado).
+  // - Resto: ven lo que pueden verificar MÁS lo que ellos mismos
+  //   capturaron. Sin esta segunda rama, un GZ de sucursal con
+  //   verificacionCentralizada=true nunca veía sus propias transferencias
+  //   (solo las valida MC), por lo que no podía responder aclaraciones
+  //   que le pidieran a él mismo.
+  const enScope = (r: TransferRow) =>
+    esAdmin || r.puedeVerificar || r.cobradorId === userId
 
   // ── Filtros (solo para DG/DC/SA/MC) ─────────────────────────────────
   // El estado se guarda plano en useState — no vale la pena reducer para

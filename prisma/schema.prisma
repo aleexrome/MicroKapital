@@ -504,6 +504,14 @@ model Loan {
   plazo                      Int
   fechaDesembolso            DateTime?
   fechaPrimerPago            DateTime? // Fecha ancla del calendario — definida por DG en contrapropuesta
+  // "En seguimiento de rezago": marcado por el DG al correr el backfill
+  // (31-dic-2026) con todos los loans ACTIVE que ya traían cuotas vencidas
+  // sin cerrar. Mientras el loan tenga ese sello, el reporte "Clientes en
+  // atraso" y el pactado de /rutas lo mantienen hasta que se cobre todo
+  // el rezago o el loan pase a LIQUIDATED/DEFAULTED. Permite arrastrar
+  // indefinidamente lo que ya estaba sin reactivar defaulted viejos que
+  // nunca estuvieron en seguimiento.
+  enRezagoDesde              DateTime?
   diaPago                    String? // Día de cobro: "DOMINGO", "LUNES", etc.
   // Campos de comportamiento (para cálculo de comisiones y tasas)
   ciclo                      Int            @default(1) // INDIVIDUAL: número de ciclo (1, 2, 3…)

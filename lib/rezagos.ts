@@ -49,26 +49,22 @@ export function esSemanaEnCurso(saturday: Date, now: Date = new Date()): boolean
  *
  * El caller sigue aportando `companyId` y, cuando corresponda, su
  * propio filtro de scope (cobradorId / branchId). Este helper suma
- * encima las restricciones de estado + limbo.
- *
- * Política DG (actualizada 2026-12-31): un rezago SE ARRASTRA hasta
- * que se cobre. No importa cuánto tiempo pase desde la última cuota
- * del plan — mientras el loan siga en estado ACTIVE y tenga cuotas
- * sin cerrar, sigue en el rezago. Los loans que ya son incobrables
- * deben marcarse como DEFAULTED en BD; ese estado los saca
- * automáticamente del filtro.
- *
- * `saturday` se mantiene en la firma por compatibilidad y para
- * referencia futura, aunque ya no se usa para calcular ventanas.
+ * encima las restricciones de estado + limbo + calendario.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function rezagoLoanFilter(saturday: Date) {
+  const hace14Dias = new Date(saturday.getTime() - 14 * 24 * 60 * 60 * 1000)
   return {
     estado: 'ACTIVE' as const,
     AND: [loanNotDeletedWhere],
-    // Excluir préstamos en proceso de cancelación por limbo — van
-    // por otro flujo.
+    // Excluir préstamos en proceso de cancelación por limbo — van por
+    // otro flujo. Coincide con la query del reporte.
     solicitudCancelacionLimbo: { is: null },
+    // Calendario vigente O recién vencido (≤14 d): al menos una cuota
+    // del plan tiene fechaVencimiento >= hace 14 días. Los defaulted
+    // viejos (última cuota hace > 14 d) quedan fuera.
+    schedule: {
+      some: { fechaVencimiento: { gte: hace14Dias } },
+    },
   }
 }
 

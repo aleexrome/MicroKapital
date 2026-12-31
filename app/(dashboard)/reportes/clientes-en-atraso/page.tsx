@@ -179,6 +179,14 @@ export default async function ClientesEnAtrasoPage({
   // préstamos activos. Excluimos liquidados / cancelados / financiados
   // y los que ya están en solicitud de cancelación por limbo (están en
   // otro flujo). El cliente no debe estar soft-deleted.
+  // Rezago = (A) loans ya en seguimiento (enRezagoDesde sellado por
+  // el backfill del 31-dic-2026 o por el endpoint /api/rezagos/sellar)
+  // + (B) loans que acaban de entrar con cuota reciente (≤14 d del
+  // sábado). Los defaulted viejos que nunca tuvieron sello siguen
+  // fuera — van por otro flujo de recuperación.
+  const hoyRezago = todayMx()
+  const inicioSemanaRezago = inicioSemanaMk(hoyRezago)
+  const hace14DiasRezago = new Date(inicioSemanaRezago.getTime() - 14 * 24 * 60 * 60 * 1000)
   const schedules = await prisma.paymentSchedule.findMany({
     where: {
       estado: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
@@ -186,11 +194,11 @@ export default async function ClientesEnAtrasoPage({
         companyId: companyId!,
         estado: 'ACTIVE',
         AND: [scopedLoanWhere(session.user), loanNotDeletedWhere],
-        // Excluir préstamos con solicitud de cancelación por limbo
-        // PENDING/APPROVED — se están manejando en otro flujo.
-        solicitudCancelacionLimbo: {
-          is: null,
-        },
+        solicitudCancelacionLimbo: { is: null },
+        OR: [
+          { enRezagoDesde: { not: null } },
+          { schedule: { some: { fechaVencimiento: { gte: hace14DiasRezago } } } },
+        ],
         ...(filtroSucursal ? { branchId: filtroSucursal } : {}),
         ...(filtroCoord ? { cobradorId: filtroCoord } : {}),
       },

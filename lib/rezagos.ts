@@ -57,14 +57,22 @@ export function rezagoLoanFilter(saturday: Date) {
     estado: 'ACTIVE' as const,
     AND: [loanNotDeletedWhere],
     // Excluir préstamos en proceso de cancelación por limbo — van por
-    // otro flujo. Coincide con la query del reporte.
+    // otro flujo.
     solicitudCancelacionLimbo: { is: null },
-    // Calendario vigente O recién vencido (≤14 d): al menos una cuota
-    // del plan tiene fechaVencimiento >= hace 14 días. Los defaulted
-    // viejos (última cuota hace > 14 d) quedan fuera.
-    schedule: {
-      some: { fechaVencimiento: { gte: hace14Dias } },
-    },
+    // Dos puertas (OR):
+    //   (A) El loan ya está en seguimiento de rezago (enRezagoDesde
+    //       sellado por el backfill del 31-dic-2026 o por el endpoint
+    //       /api/rezagos/sellar). Lo arrastra indefinidamente hasta
+    //       que se cobre o el loan pase a LIQUIDATED/DEFAULTED.
+    //   (B) El loan tiene al menos una cuota con fechaVencimiento >=
+    //       hace 14 días (calendario vigente o recién vencido).
+    //       Captura los nuevos entrantes.
+    // Los defaulted viejos que nunca pasaron por el seguimiento y hoy
+    // ya tienen >14 d sin cuotas recientes siguen fuera.
+    OR: [
+      { enRezagoDesde: { not: null } },
+      { schedule: { some: { fechaVencimiento: { gte: hace14Dias } } } },
+    ],
   }
 }
 

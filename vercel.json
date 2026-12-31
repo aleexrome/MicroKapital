@@ -8,6 +8,10 @@
     {
       "path": "/api/cron/metrics-snapshot",
       "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/cron/sellar-rezagos",
+      "schedule": "0 5 * * 6"
     }
   ]
 }

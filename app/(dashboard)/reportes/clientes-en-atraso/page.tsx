@@ -315,10 +315,14 @@ export default async function ClientesEnAtrasoPage({
     if (r.transfPendientes >= r.pendiente) return false
     return true
   })
+  // Un rezago se arrastra hasta cobrarse (política DG 2026-12-31). La
+  // sección "Con calendario vigente" sigue siendo los que aún tienen
+  // cuotas futuras. La segunda sección ahora recibe TODOS los
+  // calendarios ya terminados sin cerrar — sin límite de días — para
+  // que ningún cliente se pierda por paso del tiempo. Para sacarlos
+  // definitivamente, marcarlos como DEFAULTED en BD.
   let rows = base.filter((r) => r.proximaVence !== null)
-  let rowsRecienVencido = base.filter(
-    (r) => r.proximaVence === null && r.diasAtrasoMin <= 14,
-  )
+  let rowsRecienVencido = base.filter((r) => r.proximaVence === null)
 
   if (q) {
     const match = (r: Row) =>
@@ -433,7 +437,7 @@ export default async function ClientesEnAtrasoPage({
           <div className="flex items-center gap-3">
             <div className="rounded-xl p-2 bg-orange-500/15"><AlertTriangle className="h-5 w-5 text-orange-400" /></div>
             <div>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Recién vencidos (≤2 sem)</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Calendario terminado</p>
               <p className="text-2xl font-bold">{totalRecienVencido}</p>
               {totalRecienVencido > 0 && (
                 <p className="text-[10px] text-orange-300 tabular-nums">{formatMoney(totalPendienteRecienVencido)}</p>
@@ -507,12 +511,12 @@ export default async function ClientesEnAtrasoPage({
       <section className="space-y-3">
         <div className="flex items-center gap-2 border-b border-border/50 pb-2">
           <AlertTriangle className="h-5 w-5 text-orange-400" />
-          <h2 className="text-base font-bold">Calendario recién vencido (≤ 2 semanas)</h2>
+          <h2 className="text-base font-bold">Calendario ya terminado</h2>
           <span className="text-xs text-muted-foreground">
-            ({totalRecienVencido}) · Plan de pagos ya terminó pero la última cuota venció hace 14 días o menos
+            ({totalRecienVencido}) · Plan de pagos ya terminó, siguen sin cobrarse — se arrastran hasta cobrarse o marcarse como DEFAULTED
           </span>
         </div>
-        {renderSucursales(sucursalesRecienVencido, 'Ningún cliente con calendario recién vencido en esta ventana.')}
+        {renderSucursales(sucursalesRecienVencido, 'Ningún cliente con calendario terminado sin cobrar.')}
       </section>
     </div>
   )
